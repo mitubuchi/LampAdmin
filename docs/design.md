@@ -66,5 +66,11 @@ TLS の版と暗号、パスワードの強さ。
 確かめた（2026-12-28）: WSL の Ubuntu 26.04 で、OS の道具（systemctl・apt・dnf・yum・rpm・apachectl・DB など）を偽物にした試験。
 命令の拒否、設定が壊れているときに再起動しないこと、更新中に断ること、導入スクリプトを 2 回流すこと、取り除くこと。C# の判定と読み取り。画面の描画。
 
-**まだ**: 本物の Amazon Linux 2 / 2023・Ubuntu・Debian での動作、SSH での通し、本物の更新・再起動。
+実機（2026-12-28、本人が実施）: EC2 1 台（ユーザーは `ec2-user`。OS の版は未記録）で、導入スクリプトが「完了」まで通り、
+アプリから SSH で繋いで状態が「正常」と出た。
+
+- `.pem` を `C:\AWS` のような場所に置くと、`Authenticated Users` が読めるため ssh が鍵を使わない（`UNPROTECTED PRIVATE KEY FILE`）。
+  `icacls <鍵> /inheritance:r /grant:r "${env:USERNAME}:R"` で自分だけにする
+
+**まだ**: 実機でのセキュリティチェック・サービスの操作・更新・OS の再起動。ほかの OS（Ubuntu・Debian など）。
 最初は、壊れても困らない EC2 で、導入 → 状態 → チェック → 再起動 → 更新の順に確かめる。
