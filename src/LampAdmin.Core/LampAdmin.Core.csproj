@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.0" />
+  </ItemGroup>
+  <!-- サーバーに置く実物を埋め込む。写しを持つと tools/ を直したときに食い違う -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\tools\lamp-ctl" LogicalName="tools.lamp-ctl" />
+    <EmbeddedResource Include="..\..\tools\lamp-priv" LogicalName="tools.lamp-priv" />
+    <EmbeddedResource Include="..\..\tools\lamp-upgrade" LogicalName="tools.lamp-upgrade" />
+    <EmbeddedResource Include="..\..\tools\lamp-upgrade@.service" LogicalName="tools.lamp-upgrade@.service" />
+    <EmbeddedResource Include="..\..\tools\lamp-ops.sudoers" LogicalName="tools.lamp-ops.sudoers" />
+  </ItemGroup>
+</Project>

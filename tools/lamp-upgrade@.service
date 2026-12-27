@@ -1,0 +1,11 @@
+# /etc/systemd/system/lamp-upgrade@.service — 管理ツールが起こす。enable はしない（起動時には動かない）
+[Unit]
+Description=LampAdmin package update (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lamp-upgrade %i
+Nice=10
+TimeoutStartSec=2h

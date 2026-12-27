@@ -1,0 +1,47 @@
+#!/bin/bash
+# lamp-upgrade — パッケージの更新。lamp-upgrade@all / @security.service（root）からだけ動かす。
+# SSH とは切り離して動くので、管理 PC の接続が切れても途中で止まらない。
+# 🔴 OS の再起動はしない。設定ファイルは「いまのものを残す」。
+set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1
+MODE=${1:-}
+case "$MODE" in all|security) ;; *) echo "使い方: lamp-upgrade all|security"; exit 2 ;; esac
+
+STATE=/var/log/lamp-upgrade.state
+LOG=/var/log/lamp-upgrade.log
+umask 077
+# systemd 219（Amazon Linux 2）は StandardOutput=file: を知らないので、ここで書く
+exec > "$LOG" 2>&1
+printf 'mode\t%s\nstarted\t%s\n' "$MODE" "$(date +%s)" > "$STATE"
+# 077 のまま更新すると、パッケージの後処理が作るファイルが読めなくなる
+umask 022
+finish() { rc=$?; printf 'finished\t%s\nexit\t%s\n' "$(date +%s)" "$rc" >> "$STATE"; }
+trap finish EXIT
+trap 'exit 143' TERM INT
+echo "== $(date '+%F %T') 更新を始める（$MODE）"
+
+if command -v apt-get >/dev/null 2>&1; then
+  APT=(apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+  "${APT[@]}" update || { echo "== 失敗: 一覧を取り寄せられない"; exit 10; }
+  if [ "$MODE" = all ]; then
+    "${APT[@]}" full-upgrade || { echo "== 失敗: 更新の途中で止まった"; exit 20; }
+  else
+    # apt に「セキュリティだけ」は無いので、配布元が *-security のものを名前で渡す
+    mapfile -t names < <(apt list --upgradable 2>/dev/null | awk '{ split($1, a, "/"); if (a[2] ~ /security/) print a[1] }')
+    if [ "${#names[@]}" -eq 0 ]; then echo "セキュリティ更新は無い"
+    else "${APT[@]}" install --only-upgrade "${names[@]}" || { echo "== 失敗: 更新の途中で止まった"; exit 20; }; fi
+  fi
+elif command -v dnf >/dev/null 2>&1; then
+  # Amazon Linux 2023 はリポジトリが版に固定される。latest を付けないと「更新なし」のまま古い版に留まる
+  opt=(); [ "$(. /etc/os-release; echo "$ID")" = amzn ] && opt+=(--releasever=latest)
+  [ "$MODE" = security ] && opt+=(--security)
+  dnf -y --refresh upgrade ${opt[@]+"${opt[@]}"} || { echo "== 失敗: 更新の途中で止まった"; exit 20; }
+elif command -v yum >/dev/null 2>&1; then
+  opt=(); [ "$MODE" = security ] && opt+=(--security)
+  yum -y update ${opt[@]+"${opt[@]}"} || { echo "== 失敗: 更新の途中で止まった"; exit 20; }
+else
+  echo "== 失敗: apt・dnf・yum のどれも無い"; exit 30
+fi
+echo "== $(date '+%F %T') 終わり"
+exit 0

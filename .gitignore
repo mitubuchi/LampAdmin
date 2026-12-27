@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+# 鍵と、実際のサーバーの一覧は入れない
+*.pem
+*.key
+/servers.json
+/artifacts/

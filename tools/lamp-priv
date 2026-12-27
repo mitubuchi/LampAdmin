@@ -1,0 +1,299 @@
+#!/bin/bash
+# lamp-priv — root で動く側。lamp-ops が sudo で呼べるのはこれだけなので、ここが権限の境界になる。
+# 🔴 引数は決められた単語とだけ照合する。受け取った文字列を実行しない。ファイルの中身（秘密・設定の本文）を返さない。
+# 出力は 1 行 1 項目、名前<TAB>値。Amazon Linux 2（bash 4.2・systemd 219・yum）でも動く書き方にする:
+#   systemctl show --value は無い / 空の配列は ${a[@]+"${a[@]}"} / ss -H は使わない
+set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+export LC_ALL=C HOME=/root
+cd / || exit 1
+
+STATE=/var/log/lamp-upgrade.state
+LOG=/var/log/lamp-upgrade.log
+CANDIDATES="httpd apache2 php-fpm mariadb mysqld mysql"
+
+clean() { tr '\t\r\n' '   ' | cut -c1-400 | sed 's/ *$//'; }
+line()  { local v; v=$(printf '%s' "${2:-}" | clean); printf '%s\t%s\n' "$1" "${v:--}"; }
+deny()  { echo denied; exit 2; }
+prop()  { systemctl show -p "$2" "$1" 2>/dev/null | head -1 | cut -d= -f2-; }
+have()  { command -v "$1" >/dev/null 2>&1; }
+first() { local c; for c in "$@"; do if have "$c"; then echo "$c"; return 0; fi; done; return 1; }
+
+valid_unit() { [[ "$1" =~ ^(httpd|apache2|php-fpm|php[5-9]\.[0-9]-fpm|mariadb|mysqld|mysql)$ ]]; }
+
+# 実在するユニットの本名（mysql → mariadb のような別名をまとめる）
+units() {
+  local u id
+  { for u in $CANDIDATES; do echo "$u"; done
+    systemctl list-unit-files --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}' | sed 's/\.service$//'
+  } | while read -r u; do
+    valid_unit "$u" || continue
+    [ "$(prop "$u" LoadState)" = loaded ] || continue
+    id=$(prop "$u" Id); id=${id%.service}
+    if valid_unit "$id"; then echo "$id"; fi
+  done | sort -u
+}
+
+upgrade_running() {
+  local m
+  for m in all security; do
+    case "$(prop "lamp-upgrade@$m.service" ActiveState)" in activating|active|reloading) return 0 ;; esac
+  done
+  return 1
+}
+
+apache_bin() { first apache2ctl apachectl httpd; }
+
+# 設定の検査。1 = 失敗。結果の文は標準出力
+test_unit() {
+  local b
+  case "$1" in
+    httpd|apache2) b=$(apache_bin) || { echo "apachectl が無い"; return 1; }; "$b" -t 2>&1 ;;
+    php-fpm)       have php-fpm || { echo "php-fpm が無い"; return 1; }; php-fpm -t 2>&1 ;;
+    php*-fpm)      b=${1#php}; b=php-fpm${b%-fpm}; have "$b" || { echo "$b が無い"; return 1; }; "$b" -t 2>&1 ;;
+    *) return 0 ;;
+  esac
+}
+
+configtest() {
+  local u out
+  for u in $(units); do
+    case "$u" in httpd|apache2|php*fpm) ;; *) continue ;; esac
+    if out=$(test_unit "$u"); then printf 'conf\t%s\tok\t\n' "$u"
+    else printf 'conf\t%s\tng\t%s\n' "$u" "$(printf '%s' "$out" | clean)"; fi
+  done
+}
+
+os_lines() {
+  line os.id      "$(. /etc/os-release; echo "${ID:-}")"
+  line os.version "$(. /etc/os-release; echo "${VERSION_ID:-}")"
+  line os.name    "$(. /etc/os-release; echo "${PRETTY_NAME:-}")"
+}
+
+# 設定ファイルのうち、実際に読まれる場所のもの（コメントは除く）
+apache_conf() {
+  local f
+  for f in /etc/httpd/conf/*.conf /etc/httpd/conf.d/*.conf /etc/httpd/vhosts.d/*.conf \
+           /etc/apache2/apache2.conf /etc/apache2/sites-enabled/* /etc/apache2/conf-enabled/* /etc/apache2/mods-enabled/*.conf; do
+    [ -f "$f" ] && { sed -e 's/^[[:space:]]*//' -e '/^#/d' -e 's/\r$//' "$f"; echo; }
+  done
+  return 0   # pipefail なので、最後の [ -f ] の失敗を持ち出さない
+}
+conf_values() { apache_conf | awk -v k="$1" 'tolower($1)==tolower(k) { sub(/^[^ \t]+[ \t]+/, ""); gsub(/"/, ""); sub(/[ \t]+$/, ""); print }' | sort -u; }
+
+php_version() {
+  local b; b=$(first php php-fpm) || b=$(ls /usr/sbin/php-fpm[5-9].* 2>/dev/null | sort -V | tail -1)
+  [ -n "$b" ] && "$b" -v 2>/dev/null | awk '/^PHP /{print $2; exit}'
+}
+apache_version() { local b; b=$(first httpd apache2) && "$b" -v 2>/dev/null | sed -n 's/^Server version: *//p'; }
+db_version()     { local b; b=$(first mariadbd mysqld) && "$b" --no-defaults --version 2>/dev/null; }
+
+status() {
+  local u b out
+  line format lamp-ctl/1
+  line host "$(hostname)"
+  line time "$(date +%s)"
+  os_lines
+  line kernel "$(uname -r)"
+  line boot "$(date -d "$(uptime -s)" +%s 2>/dev/null)"
+  line load "$(cut -d' ' -f1-3 /proc/loadavg)"
+  line cpus "$(nproc)"
+  line mem  "$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{ if (t) printf "%d", (t-a)*100/t }' /proc/meminfo)"
+  line swap "$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{ if (t) printf "%d", (t-f)*100/t; else printf "none" }' /proc/meminfo)"
+  df -P -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// && !s[$1]++ { sub(/%/, "", $5); printf "disk\t%s\t%s\n", $6, $5 }'
+  for u in $(units); do
+    printf 'svc\t%s\t%s\t%s\t%s\n' "$u" "$(prop "$u" ActiveState)" "$(prop "$u" SubState)" "$(prop "$u" UnitFileState)"
+  done
+  line apache.version "$(apache_version)"
+  line php.version    "$(php_version)"
+  line db.version     "$(db_version)"
+  # 中身は問わず、答えが返れば Apache は動いている
+  line http.code "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1/ 2>/dev/null)"
+  # パスワードを間違えても「生きている」と返るので、資格情報は要らない
+  if b=$(first mariadb-admin mysqladmin); then
+    if "$b" --no-defaults --connect-timeout=5 ping >/dev/null 2>&1; then line db.ping ok; else line db.ping ng; fi
+  fi
+  configtest
+  if upgrade_running; then line upgrade.running yes; else line upgrade.running no; fi
+}
+
+pkgs() {
+  local re='^(httpd|apache2|mod_|libapache2-mod-|php|mariadb|mysql|openssl|openssh-server)'
+  if have dpkg-query; then
+    dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\n' 2>/dev/null | awk -F'\t' '$1 ~ /^ii/ {print $2 "\t" $3}'
+  else
+    rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' 2>/dev/null
+  fi | grep -E "$re" | sort -u | sed 's/^/pkg\t/'
+}
+
+updates() {
+  local mgr opt sec
+  line format lamp-ctl-updates/1
+  line host "$(hostname)"
+  line time "$(date +%s)"
+  os_lines
+  pkgs
+  if have apt-get; then
+    line pkg.manager apt
+    if timeout 90 apt-get -q -o DPkg::Lock::Timeout=20 update >/dev/null 2>&1; then line refresh ok; else line refresh ng; fi
+    line held "$(apt-mark showhold 2>/dev/null | tr '\n' ' ')"
+    apt list --upgradable 2>/dev/null | awk '
+      index($0, "/") == 0 { next }
+      { split($1, a, "/"); old=$0; sub(/.*upgradable from: /, "", old); sub(/\].*/, "", old)
+        printf "upg\t%s\t%s\t%s\t%s\n", a[1], old, $2, (a[2] ~ /security/ ? "security" : "-") }'
+    if [ -e /var/run/reboot-required ]; then line reboot.required yes; else line reboot.required no; fi
+  else
+    mgr=$(first dnf yum) || { line pkg.manager -; return; }
+    line pkg.manager "$mgr"
+    opt=(); if [ "$mgr" = dnf ] && [ "$(. /etc/os-release; echo "$ID")" = amzn ]; then opt+=(--releasever=latest); fi
+    # check-update は「更新あり」で 100、失敗で 1 を返す
+    timeout 100 "$mgr" -q ${opt[@]+"${opt[@]}"} check-update > "$TMP/upd" 2>/dev/null
+    case $? in 0|100) line refresh ok ;; *) line refresh ng ;; esac
+    timeout 60 "$mgr" -q ${opt[@]+"${opt[@]}"} updateinfo list security 2>/dev/null | awk 'NF>=3 {print $3}' > "$TMP/sec"
+    # 名前が長いと「名前だけの行」と「版 リポジトリ」に折り返される
+    awk '/^(Obsoleting|Security:)/ { exit }
+         NF==1 { held=$1; next }
+         NF==2 && held != "" { print held, $1; held=""; next }
+         NF==3 { print $1, $2; held="" }' "$TMP/upd" | while read -r na ver; do
+      name=${na%.*}; arch=${na##*.}; sec=-
+      # updateinfo は epoch（1:）を付けないことがある
+      if grep -Fxq -e "$name-$ver.$arch" -e "$name-${ver#*:}.$arch" "$TMP/sec"; then sec=security; fi
+      old=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$name" 2>/dev/null | sort -V | tail -1)
+      printf 'upg\t%s\t%s\t%s\t%s\n' "$name" "${old:--}" "$ver" "$sec"
+    done
+    # needs-restarting -r は再起動が要るとき 1。道具が無いとき（127 など）は分からない
+    if [ "$mgr" = dnf ]; then dnf -q needs-restarting -r >/dev/null 2>&1; else needs-restarting -r >/dev/null 2>&1; fi
+    case $? in 0) line reboot.required no ;; 1) line reboot.required yes ;; *) line reboot.required - ;; esac
+  fi
+  if upgrade_running; then line upgrade.running yes; else line upgrade.running no; fi
+  if [ -r "$STATE" ]; then awk -F'\t' 'NF==2 { printf "upgrade.%s\t%s\n", $1, $2 }' "$STATE"; fi
+  if [ -r "$LOG" ]; then tail -n 40 "$LOG" | tr -d '\r' | sed 's/^/upglog\t/'; fi
+  return 0
+}
+
+php_ini() {
+  # Web から使われる側の php.ini。Debian 系は CLI と別のファイルなので、そちらを指定して読む
+  local ini=() f k v
+  have php || return 0
+  f=$(ls /etc/php/*/fpm/php.ini /etc/php/*/apache2/php.ini 2>/dev/null | sort -V | tail -1)
+  [ -n "$f" ] && ini=(-c "$f")
+  for k in expose_php display_errors allow_url_include; do
+    v=$(timeout 10 php ${ini[@]+"${ini[@]}"} -r "echo ini_get('$k');" 2>/dev/null) || continue
+    case "$(printf '%s' "$v" | tr 'A-Z' 'a-z')" in 1|on|yes|true|stdout) v=on ;; *) v=off ;; esac
+    line "php.$k" "$v"
+  done
+}
+
+db_audit() {
+  local c q pw
+  c=$(first mariadb mysql) || return 0
+  # 保存された資格情報は使わない。OS の root としてソケットで入れるときだけ読む
+  q() { timeout 10 "$c" --no-defaults --connect-timeout=5 -u root -N -B -e "$1" 2>/dev/null; }
+  if ! q 'SELECT 1' >/dev/null; then line db.audit denied; return 0; fi
+  line db.audit ok
+  line db.anonymous "$(q "SELECT COUNT(*) FROM mysql.user WHERE user='' AND host<>''")"
+  line db.rootremote "$(q "SELECT COUNT(*) FROM mysql.user WHERE user='root' AND host NOT IN ('localhost','127.0.0.1','::1',LOWER(@@hostname))")"
+  pw="COALESCE(authentication_string,'')=''"
+  if [ -n "$(q "SHOW COLUMNS FROM mysql.user LIKE 'Password'")" ]; then pw="$pw AND COALESCE(Password,'')=''"; fi
+  line db.emptypw "$(q "SELECT COUNT(*) FROM mysql.user WHERE host<>'' AND user NOT IN ('','mariadb.sys') AND plugin NOT IN ('unix_socket','auth_socket') AND $pw")"
+  line db.test "$(q "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='test'")"
+}
+
+audit() {
+  local d f e u code
+  line format lamp-ctl-audit/1
+  line host "$(hostname)"
+  line time "$(date +%s)"
+  os_lines
+  line php.version "$(php_version)"
+  line db.version  "$(db_version)"
+
+  if have sshd; then
+    # Match で変わる分は見ない。管理者が外から入るときの既定の値
+    sshd -T 2>/dev/null | awk '$1 ~ /^(passwordauthentication|permitrootlogin|permitemptypasswords|kbdinteractiveauthentication|challengeresponseauthentication|x11forwarding)$/ { printf "ssh.%s\t%s\n", $1, $2 }'
+  fi
+  line user.uid0  "$(awk -F: '$3==0 && $1!="root" {print $1}' /etc/passwd | tr '\n' ' ')"
+  line user.empty "$(awk -F: '$2=="" {print $1}' /etc/shadow 2>/dev/null | tr '\n' ' ')"
+  line shadow.mode "$(stat -L -c %a /etc/shadow 2>/dev/null)"
+
+  # 待ち受け。番地<TAB>ポート<TAB>プロセス
+  ss -ltnp 2>/dev/null | awk 'NR>1 { a=$4; p=a; sub(/.*:/, "", p); sub(/:[^:]*$/, "", a); n="-"
+    if (match($0, /\(\("[^"]+"/)) n=substr($0, RSTART+3, RLENGTH-4)
+    printf "listen\t%s\t%s\t%s\n", a, p, n }' | sort -u
+
+  line selinux "$(have getenforce && getenforce)"
+  u=no
+  for f in unattended-upgrades.service dnf-automatic.timer dnf-automatic-install.timer yum-cron.service; do
+    [ "$(systemctl is-enabled "$f" 2>/dev/null)" = enabled ] && u=$f
+  done
+  line autoupdate "$u"
+
+  if apache_bin >/dev/null; then
+    line apache.server "$(curl -s -o /dev/null -D - -m 5 http://127.0.0.1/ 2>/dev/null | sed -n 's/^[Ss]erver: *//p' | head -1)"
+    line apache.trace  "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -X TRACE http://127.0.0.1/ 2>/dev/null)"
+    if [ -n "$(conf_values Options | grep -iE '(^|[ +])Indexes')" ]; then line apache.indexes on; else line apache.indexes off; fi
+    line apache.user "$(ps -eo user:32=,comm= 2>/dev/null | awk '$2 ~ /^(httpd|apache2)$/ && $1!="root" {print $1; exit}')"
+    conf_values SSLCertificateFile | while read -r f; do
+      [ -f "$f" ] || { printf 'cert\t%s\t-\n' "$(printf '%s' "$f" | clean)"; continue; }
+      e=$(openssl x509 -noout -enddate -in "$f" 2>/dev/null | cut -d= -f2)
+      [ -n "$e" ] && e=$(date -d "$e" +%s 2>/dev/null)
+      printf 'cert\t%s\t%s\n' "$(printf '%s' "$f" | clean)" "${e:--}"
+    done
+    # 公開フォルダーに置いてはいけないもの。名前だけを返し、中身は読まない
+    { conf_values DocumentRoot; } | while read -r d; do
+      case "$d" in /|"") continue ;; /*) ;; *) continue ;; esac
+      [ -d "$d" ] || continue
+      line docroot "$d"
+      timeout 20 find -H "$d" -maxdepth 4 \( -name node_modules -o -name vendor \) -prune -o \
+        \( -name .git -o -name .svn -o -name '.env' -o -name '.env.*' -o -iname 'phpinfo.php' -o -iname 'info.php' -o -iname 'adminer*.php' \
+           -o -iname '*.sql' -o -iname '*.sql.gz' -o -iname '*.bak' -o -name 'wp-config.php?*' -o -name '.my.cnf' -o -name 'id_rsa' -o -name '*.pem' \) \
+        -print 2>/dev/null | head -50 | while IFS= read -r f; do printf 'exposed\t%s\n' "$(printf '%s' "$f" | clean)"; done
+      printf 'writable\t%s\t%s\n' "$(printf '%s' "$d" | clean)" \
+        "$(timeout 20 find -H "$d" -maxdepth 6 -perm -0002 ! -type l ! -perm -1000 2>/dev/null | wc -l | tr -d ' ')"
+    done
+  fi
+  php_ini
+  db_audit
+
+  # EC2: トークン無しで答えたら IMDSv1 が生きている（SSRF で IAM の鍵を盗まれる口）。中身は返さず、コードだけ
+  code=$(curl -s --noproxy '*' -o /dev/null -m 2 -w '%{http_code}' http://169.254.169.254/latest/meta-data/ 2>/dev/null)
+  case "$code" in 200) line ec2.imds v1 ;; 401) line ec2.imds v2 ;; *) line ec2.imds none ;; esac
+}
+
+service() {
+  local verb=$1 unit=$2 out st
+  [ "$(prop "$unit" LoadState)" = loaded ] || { printf 'result\tmissing\t%s\n' "$unit"; return; }
+  if upgrade_running; then printf 'result\tbusy\t更新の途中\n'; return; fi
+  case "$unit" in mariadb|mysqld|mysql) [ "$verb" = reload ] && deny ;; esac
+  if [ "$verb" != stop ]; then
+    # 設定が壊れたまま再起動すると、止まったきり戻らない
+    if ! out=$(test_unit "$unit"); then printf 'result\tconfigtest\t%s\n' "$(printf '%s' "$out" | clean)"; return; fi
+  fi
+  if out=$(systemctl "$verb" "$unit.service" 2>&1); then
+    st=$(prop "$unit" ActiveState)
+    printf 'result\tok\t%s\n' "$st"
+  else printf 'result\tfailed\t%s\n' "$(printf '%s' "$out" | clean)"; fi
+}
+
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+case "$#:${1:-}" in
+  1:status)     status ;;
+  1:updates)    updates ;;
+  1:audit)      audit ;;
+  1:configtest) line format lamp-ctl-conf/1; configtest ;;
+  1:reboot)
+    if upgrade_running; then printf 'result\tbusy\t更新の途中\n'; exit 0; fi
+    # 待つと SSH が先に切れるので、予約だけして戻る
+    if systemctl reboot --no-block; then printf 'result\tok\treboot\n'; else printf 'result\tfailed\treboot\n'; fi ;;
+  2:upgrade)
+    case "$2" in all|security) ;; *) deny ;; esac
+    if upgrade_running; then printf 'result\tbusy\t更新の途中\n'; exit 0; fi
+    if systemctl start --no-block "lamp-upgrade@$2.service"; then printf 'result\tok\tstarted\n'; else printf 'result\tfailed\tupgrade\n'; fi ;;
+  2:start|2:stop|2:restart|2:reload)
+    valid_unit "$2" || deny
+    service "$1" "$2" ;;
+  *) deny ;;
+esac
+exit 0

@@ -1,0 +1,32 @@
+#!/bin/bash
+# lamp-ctl — 管理ツール専用の入口。lamp-ops の authorized_keys の command= からだけ呼ばれる。
+# 🔴 SSH_ORIGINAL_COMMAND を実行しない。決められた単語と照合するだけ。
+# root が要る仕事は、もう一度照合する lamp-priv に渡す。
+set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+export LC_ALL=C
+
+deny() { echo denied; exit 2; }
+priv() { exec sudo -n /usr/local/sbin/lamp-priv "$@"; }
+
+# 改行・制御文字の混じった命令は、read が 1 行目だけを読んで通してしまうので先に断る
+raw=${SSH_ORIGINAL_COMMAND:-}
+[[ "$raw" =~ ^[a-z0-9\ .-]{1,80}$ ]] || deny
+read -r -a args <<< "$raw"
+n=${#args[@]}
+[ "$n" -ge 1 ] || deny
+
+case "${args[0]}" in
+  status|updates|audit|configtest|reboot)
+    [ "$n" -eq 1 ] || deny
+    priv "${args[0]}" ;;
+  upgrade)
+    [ "$n" -eq 2 ] || deny
+    case "${args[1]}" in all|security) priv upgrade "${args[1]}" ;; esac
+    deny ;;
+  start|stop|restart|reload)
+    [ "$n" -eq 2 ] || deny
+    [[ "${args[1]}" =~ ^(httpd|apache2|php-fpm|php[5-9]\.[0-9]-fpm|mariadb|mysqld|mysql)$ ]] || deny
+    priv "${args[0]}" "${args[1]}" ;;
+esac
+deny

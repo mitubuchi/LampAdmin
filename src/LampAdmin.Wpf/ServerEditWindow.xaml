@@ -1,0 +1,21 @@
+<Window x:Class="LampAdmin.Wpf.ServerEditWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="サーバー" Width="540" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        FontFamily="Yu Gothic UI" FontSize="13">
+    <StackPanel Margin="16">
+        <TextBlock Text="名前（一覧に出す名前。停止や再起動の確認で打ち込みます）" />
+        <TextBox x:Name="NameBox" Margin="0,4,0,12" />
+        <TextBlock Text="ホスト名か IP アドレス（ssh で入るときと同じ書き方）" />
+        <TextBox x:Name="HostBox" Margin="0,4,0,12" />
+        <TextBlock Text="SSH のポート" />
+        <TextBox x:Name="PortBox" Width="80" HorizontalAlignment="Left" Margin="0,4,0,12" />
+        <TextBlock Text="この PC から開けるか確かめる URL（1 行に 1 つ。無くてもよい）" />
+        <TextBox x:Name="UrlsBox" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0" />
+        <TextBlock x:Name="ErrorText" Foreground="#B71C1C" TextWrapping="Wrap" Margin="0,8,0,0" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="保存" IsDefault="True" Click="Ok_Click" />
+            <Button Content="やめる" IsCancel="True" Margin="0" />
+        </StackPanel>
+    </StackPanel>
+</Window>

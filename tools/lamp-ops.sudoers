@@ -1,0 +1,3 @@
+# LampAdmin。許すのは lamp-priv だけ。引数の照合は lamp-priv（root:root 755）が行う
+# Defaults の行は足さない（Ubuntu 26.04 の sudo-rs は知らない設定があるとファイルごと拒む）
+lamp-ops ALL=(root) NOPASSWD: /usr/local/sbin/lamp-priv

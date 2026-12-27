@@ -1,0 +1,9 @@
+* text=auto
+# Linux に配るものは LF を保つ（CRLF だと "#!/bin/bash\r" で起動しない）
+*.sh                 text eol=lf
+*.service            text eol=lf
+tools/lamp-ctl       text eol=lf
+tools/lamp-priv      text eol=lf
+tools/lamp-upgrade   text eol=lf
+tools/lamp-ops.sudoers text eol=lf
+*.ps1 -text
