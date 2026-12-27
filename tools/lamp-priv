@@ -245,7 +245,7 @@ audit() {
       [ -d "$d" ] || continue
       line docroot "$d"
       timeout 20 find -H "$d" -maxdepth 4 \( -name node_modules -o -name vendor \) -prune -o \
-        \( -name .git -o -name .svn -o -name '.env' -o -name '.env.*' -o -iname 'phpinfo.php' -o -iname 'info.php' -o -iname 'adminer*.php' \
+        \( -name .git -o -name .svn -o -name '.env' -o -name '.env.*' -o -iname 'phpinfo.php' -o -iname 'info.php' -o -iname 'adminer*.php' -o -iname 'phpmyadmin*' \
            -o -iname '*.sql' -o -iname '*.sql.gz' -o -iname '*.bak' -o -name 'wp-config.php?*' -o -name '.my.cnf' -o -name 'id_rsa' -o -name '*.pem' \) \
         -print 2>/dev/null | head -50 | while IFS= read -r f; do printf 'exposed\t%s\n' "$(printf '%s' "$f" | clean)"; done
       printf 'writable\t%s\t%s\n' "$(printf '%s' "$d" | clean)" \

@@ -59,7 +59,7 @@ fake php-fpm8.3 'exit 0'; fake php 'case "$*" in *-v*) echo "PHP 8.3.6 (cli)";; 
 fake mariadbd 'echo "mariadbd  Ver 10.11.8-MariaDB"'
 fake apt 'echo "Listing..."; echo "openssl/noble-updates,noble-security 3.0.13-0ubuntu3.5 amd64 [upgradable from: 3.0.13-0ubuntu3.4]"; echo "vim/noble-updates 2:9.1 amd64 [upgradable from: 2:9.0]"'
 fake apt-get 'echo "apt-get $*" >> /fake/calls'; fake apt-mark 'echo ""'
-mkdir -p "$R/etc/apache2/sites-enabled" "$R/srv/site/.git" "$R/srv/site/up"; chmod 777 "$R/srv/site/up"; touch "$R/srv/site/.env" "$R/srv/site/dump.sql"
+mkdir -p "$R/etc/apache2/sites-enabled" "$R/srv/site/.git" "$R/srv/site/up" "$R/srv/site/phpMyAdmin"; chmod 777 "$R/srv/site/up"; touch "$R/srv/site/.env" "$R/srv/site/dump.sql"
 printf '# DocumentRoot /nope\n  DocumentRoot "/srv/site"\n  Options Indexes FollowSymLinks\n  SSLCertificateFile /srv/c.crt\n' > "$R/etc/apache2/sites-enabled/a.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 10 -subj /CN=t -keyout /dev/null -out "$R/srv/c.crt" 2>/dev/null
 
@@ -70,7 +70,7 @@ has deb "svc${T}php8.3-fpm${T}active${T}running${T}enabled" "$o"; has deb "conf$
 o=$(ctl updates)
 has upd "upg${T}openssl${T}3.0.13-0ubuntu3.4${T}3.0.13-0ubuntu3.5${T}security" "$o"; has upd "upg${T}vim${T}2:9.0${T}2:9.1${T}-" "$o"; has upd "refresh${T}ok" "$o"
 o=$(ctl audit)
-has audit "ssh.passwordauthentication${T}yes" "$o"; has audit "exposed${T}/srv/site/.git" "$o"; has audit "exposed${T}/srv/site/.env" "$o"; has audit "exposed${T}/srv/site/dump.sql" "$o"
+has audit "ssh.passwordauthentication${T}yes" "$o"; has audit "exposed${T}/srv/site/.git" "$o"; has audit "exposed${T}/srv/site/phpMyAdmin" "$o"; has audit "exposed${T}/srv/site/.env" "$o"; has audit "exposed${T}/srv/site/dump.sql" "$o"
 has audit "writable${T}/srv/site${T}1" "$o"; has audit "apache.indexes${T}on" "$o"; has audit "apache.server${T}Apache/2.4.62 (Linux)" "$o"; has audit "ec2.imds${T}v1" "$o"
 has audit "php.display_errors${T}on" "$o"; has audit "php.expose_php${T}off" "$o"; has audit "db.audit${T}ok" "$o"; has audit "db.anonymous${T}1" "$o"; hasnt "コメントは読まない" nope "$o"
 e=$(grep "^cert" <<< "$o" | cut -f3); [ -n "$e" ] && [ "$e" != - ] && [ $(( (e - $(date +%s)) / 86400 )) -le 10 ]; ok "証明書の期限" 0 $?

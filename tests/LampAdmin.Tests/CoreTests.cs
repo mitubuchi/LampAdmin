@@ -120,6 +120,18 @@ public class CoreTests
     }
 
     [Fact]
+    public void phpMyAdminの付属SQLを秘密と数えない()
+    {
+        // 2026-12-28 に実機で出た組み合わせ
+        var f = Eval("apache.server\tApache\nexposed\t/var/www/html/phpinfo.php\nexposed\t/var/www/html/phpMyAdmin/sql/create_tables.sql\nexposed\t/var/www/html/phpMyAdmin/sql/upgrade_tables_4_7_0+.sql\n");
+        Assert.DoesNotContain(f, x => x.Level == Level.Danger);
+        Assert.Contains(f, x => x.Level == Level.Warn && x.Text.EndsWith(": /var/www/html/phpMyAdmin"));
+        Assert.Contains(f, x => x.Level == Level.Warn && x.Text.Contains("phpinfo.php"));
+        Assert.Contains(Eval("exposed\t/w/phpMyAdmin/.env\n"), x => x.Level == Level.Danger);
+        Assert.Contains(Eval("exposed\t/w/backup.sql\n"), x => x.Level == Level.Danger);
+    }
+
+    [Fact]
     public void 設定の保存()
     {
         var dir = Directory.CreateTempSubdirectory().FullName;

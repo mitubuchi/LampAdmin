@@ -15,6 +15,14 @@ public static class SecurityAssessment
         [3306] = "MySQL / MariaDB", [33060] = "MySQL X", [6379] = "Redis", [11211] = "memcached", [9000] = "PHP-FPM", [27017] = "MongoDB", [5432] = "PostgreSQL",
     };
 
+    /// <summary>phpMyAdmin のフォルダーか、付属の sql/ の中身なら、そのフォルダー。中に置かれたほかのもの（.env など）は null</summary>
+    private static string? PhpMyAdminDir(string path)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(path, @"^(.*/phpmyadmin[^/]*)(/sql/[^/]+\.sql)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+    private static bool IsInfoPage(string path) => Path.GetFileName(path).ToLowerInvariant() is "phpinfo.php" or "info.php";
+
     public static List<Finding> Evaluate(AuditReport a, UpdateReport? u, DateTimeOffset now)
     {
         var f = new List<Finding>();
@@ -91,10 +99,18 @@ public static class SecurityAssessment
         }
         if (a.Fact("apache.trace") == "200") Add(Level.Info, "Apache", "TRACE が有効", "TraceEnable Off");
         if (a.Fact("apache.indexes") == "on") Add(Level.Warn, "Apache", "設定のどこかで Options Indexes が有効（index の無いフォルダーは中身の一覧が見える）", "公開するフォルダーでは Options -Indexes にする");
-        if (a.Exposed.Count > 0)
-            Add(Level.Danger, "公開フォルダー", $"公開フォルダーに置くべきでないファイルが {a.Exposed.Count} 件ある: " + string.Join(", ", a.Exposed.Take(8)) + (a.Exposed.Count > 8 ? " …" : ""),
+        // phpMyAdmin に付いてくる SQL は誰でも手に入るもので、秘密ではない。問題は管理画面が公開フォルダーにあること
+        var pma = a.Exposed.Select(PhpMyAdminDir).OfType<string>().Distinct().ToList();
+        var info = a.Exposed.Where(IsInfoPage).ToList();
+        var secret = a.Exposed.Where(x => PhpMyAdminDir(x) == null && !IsInfoPage(x)).ToList();
+        if (pma.Count > 0)
+            Add(Level.Warn, "公開フォルダー", "DB の管理画面（phpMyAdmin）が公開フォルダーにある: " + string.Join(", ", pma), "DB に入る口として狙われる。使わないなら消す。使うなら Require local で外から閉じ、SSH の転送で開く");
+        if (info.Count > 0)
+            Add(Level.Warn, "公開フォルダー", "PHP の設定を表示するページがありそう: " + string.Join(", ", info), "確かめ終わったら消す。パスや版、環境変数が見える");
+        if (secret.Count > 0)
+            Add(Level.Danger, "公開フォルダー", $"公開フォルダーに置くべきでないファイルが {secret.Count} 件ある: " + string.Join(", ", secret.Take(8)) + (secret.Count > 8 ? " …" : ""),
                 "公開フォルダーの外へ移す。Apache の設定で外から見えなくしてあっても、移すほうが確か。.env や SQL が見えていたなら、中のパスワードも替える");
-        else if (a.Has("apache.server")) Add(Level.Ok, "公開フォルダー", "秘密の入りやすいファイルは見つからない（4 階層まで）");
+        else if (a.Has("apache.server")) Add(Level.Ok, "公開フォルダー", "ほかに、秘密の入りやすいファイルは見つからない（4 階層まで）");
         foreach (var (dir, n) in a.Writable.Where(w => w.Value > 0))
             Add(Level.Warn, "公開フォルダー", $"{dir} に、誰でも書き込めるファイルやフォルダーが {n} 件ある", "777 / 666 をやめ、Apache のユーザーにだけ必要な所を許す");
         foreach (var c in a.Certs)

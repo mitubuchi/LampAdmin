@@ -13,7 +13,7 @@ EC2 などの LAMP サーバー（Apache・PHP・MariaDB / MySQL）を、Windows
 | Amazon Linux 2 | yum | **2026-06-30 にサポート終了**。チェックでは「危険」と出す |
 | Ubuntu / Debian | apt | |
 
-⚠️ **実機で確かめたのは、EC2 1 台での導入と状態の読み取りまで**（2026-12-28）。更新・再起動などの操作はまだ（`docs/design.md` §6）。
+⚠️ **実機で確かめたのは、EC2 1 台（Amazon Linux 2023）での導入・状態・セキュリティチェックまで**（2026-12-28）。更新・再起動などの操作はまだ（`docs/design.md` §6）。
 
 ## 使い始める
 
