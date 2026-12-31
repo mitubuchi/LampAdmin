@@ -22,6 +22,7 @@ dotnet run --project src/LampAdmin.Wpf
 ```
 
 画面の「設定ヘルプ」に、鍵の作り方・サーバーの用意・登録の順で書いてある。
+サーバーの用意は、EC2 のキーペア（.pem）を選んで「サーバーに導入する」を押すだけ。
 サーバーの一覧は `%APPDATA%\LampAdmin\servers.json` に入る（鍵やパスワードは入らない）。
 
 ## 試験

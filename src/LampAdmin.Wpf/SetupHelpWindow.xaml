@@ -10,8 +10,8 @@
     </Window.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="18,4,18,18">
-            <TextBlock Style="{StaticResource H}" Text="入力（下の手順の文字に入ります）" />
-            <WrapPanel>
+            <TextBlock Style="{StaticResource H}" Text="用意するサーバー" />
+            <WrapPanel x:Name="Inputs">
                 <TextBlock Text="サーバー" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBox x:Name="HostBox" Width="240" Margin="0,0,16,0" TextChanged="Input_Changed" />
                 <TextBlock Text="ポート" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBox x:Name="PortBox" Width="60" Text="22" Margin="0,0,16,0" TextChanged="Input_Changed" />
                 <TextBlock Text="管理者のユーザー" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -26,19 +26,33 @@
             <TextBox x:Name="KeygenText" Style="{StaticResource C}" />
             <TextBlock x:Name="KeyState" Style="{StaticResource P}" />
 
-            <TextBlock Style="{StaticResource H}" Text="2. サーバーに一度入って、ホスト鍵を確かめる" />
-            <TextBlock Style="{StaticResource P}" Text="ここで覚えたホスト鍵（known_hosts）と一致するサーバーにだけ、このツールは繋ぎます。最初に出る指紋は、EC2 のコンソールの「システムログを取得」で見られるものと比べると確実です。" />
-            <TextBox x:Name="SshText" Style="{StaticResource C}" />
+            <TextBlock Style="{StaticResource H}" Text="2. PEM を選んで、サーバーに導入する" />
+            <TextBlock Style="{StaticResource P}" Text="専用ユーザー lamp-ops と、決めた命令だけを受ける道具を置き、手順 1 の公開鍵を登録します。Apache・PHP・DB の設定には触れません。何度実行してもよく、鍵を作り直したときや、このツールを新しくしたときにも使います（前の鍵は、サーバーから消えません）。" />
+            <DockPanel x:Name="PemRow" Margin="0,0,0,6">
+                <TextBlock Text="EC2 のキーペア（.pem）" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <Button Content="選ぶ…" DockPanel.Dock="Right" Click="Pem_Click" Margin="6,0,0,0" />
+                <TextBox x:Name="PemBox" TextChanged="Input_Changed" VerticalContentAlignment="Center" />
+            </DockPanel>
+            <WrapPanel Margin="0,0,0,6">
+                <Button x:Name="RunButton" Content="サーバーに導入する" Click="Run_Click" />
+                <TextBlock x:Name="RunState" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </WrapPanel>
+            <TextBox x:Name="RunOutput" Style="{StaticResource C}" MaxHeight="260" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" />
+            <TextBlock Style="{StaticResource P}" Foreground="#555" Text="PEM はこの接続にだけ使い、保存しません。初めてのサーバーでは、ホスト鍵の指紋を見せて確かめます。" />
 
-            <TextBlock Style="{StaticResource H}" Text="3. 導入スクリプトを保存して、サーバーで流す" />
-            <TextBlock Style="{StaticResource P}" Text="専用ユーザー lamp-ops と、決めた命令だけを受ける道具を置きます。Apache・PHP・DB の設定には触れません。何度流してもよく、このツールを新しくしたときの更新にも使います。" />
-            <WrapPanel Margin="0,0,0,6"><Button Content="導入スクリプトを保存…" Click="Save_Click" /><Button Content="削除用スクリプトを保存…" Click="SaveRemove_Click" /></WrapPanel>
-            <TextBlock x:Name="SavedText" Style="{StaticResource P}" />
-            <TextBox x:Name="RunText" Style="{StaticResource C}" />
-            <TextBlock Style="{StaticResource P}" Text="最後に「完了」と出れば終わりです。" />
+            <Expander Header="手で実行する・取り除く" Margin="0,6,0,0">
+                <StackPanel Margin="0,8,0,0">
+                    <TextBlock Style="{StaticResource P}" Text="先に一度入って、ホスト鍵を確かめます。" />
+                    <TextBox x:Name="SshText" Style="{StaticResource C}" />
+                    <TextBlock Style="{StaticResource P}" Text="スクリプトを保存して、サーバーで流します。最後に「完了」と出れば終わりです。" />
+                    <WrapPanel Margin="0,0,0,6"><Button Content="導入スクリプトを保存…" Click="Save_Click" /><Button Content="削除用スクリプトを保存…" Click="SaveRemove_Click" /></WrapPanel>
+                    <TextBlock x:Name="SavedText" Style="{StaticResource P}" />
+                    <TextBox x:Name="RunText" Style="{StaticResource C}" />
+                </StackPanel>
+            </Expander>
 
-            <TextBlock Style="{StaticResource H}" Text="4. 「サーバーを追加」で登録する" />
-            <TextBlock Style="{StaticResource P}" Text="ホスト名は、手順 2 で ssh に渡したものと同じ書き方にします。EC2 を停止して起動し直すと IP アドレスが変わるので、Elastic IP かホスト名を使うのがおすすめです。" />
+            <TextBlock Style="{StaticResource H}" Text="3. 「サーバーを追加」で登録する" />
+            <TextBlock Style="{StaticResource P}" Text="ホスト名は、上の「サーバー」と同じ書き方にします。EC2 を停止して起動し直すと IP アドレスが変わるので、Elastic IP かホスト名を使うのがおすすめです。" />
             <TextBlock Style="{StaticResource P}" Text="セキュリティグループの SSH（22）は、管理する場所の IP アドレスだけに絞ってください。" />
         </StackPanel>
     </ScrollViewer>

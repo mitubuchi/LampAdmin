@@ -25,10 +25,10 @@ public sealed class PromptWindow : Window
     }
 
     /// <summary>入力はどこにも保存しない。やめたら null</summary>
-    public static string? Passphrase(Window owner, string keyPath)
+    public static string? Passphrase(Window owner, string keyPath, string title = "管理ツールの鍵")
     {
         var box = new PasswordBox();
-        var w = new PromptWindow(owner, "管理ツールの鍵", $"サーバーに繋ぐために、鍵のパスフレーズを入力してください。\n{Path.GetFullPath(keyPath)}", box);
+        var w = new PromptWindow(owner, title, $"サーバーに繋ぐために、鍵のパスフレーズを入力してください。\n{Path.GetFullPath(keyPath)}", box);
         w._ok.IsDefault = true;
         return w.ShowDialog() == true ? box.Password : null;
     }

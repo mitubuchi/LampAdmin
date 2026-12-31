@@ -146,6 +146,39 @@ public class CoreTests
     }
 
     [Fact]
+    public void 初めてのホスト鍵だけを覚える()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var p = Path.Combine(dir, "ssh", "known_hosts");
+        byte[] key = [1, 2, 3, 4], other = [5, 6, 7, 8];
+        HostKeyRejectedException Ex(HostKeyVerdict v, bool first) => new("Web1", v, "ssh-ed25519", "x", key, first);
+
+        Assert.Throws<InvalidOperationException>(() => SshConnector.Remember(p, "Web1", 22, Ex(HostKeyVerdict.Mismatch, true)));
+        Assert.Throws<InvalidOperationException>(() => SshConnector.Remember(p, "Web1", 22, Ex(HostKeyVerdict.Unknown, false)));
+        Assert.False(File.Exists(p));
+
+        SshConnector.Remember(p, "Web1", 22, Ex(HostKeyVerdict.Unknown, true));
+        File.WriteAllText(p, File.ReadAllText(p).TrimEnd());     // 最後に改行の無いファイルにも足せる
+        SshConnector.Remember(p, "Web1", 2222, Ex(HostKeyVerdict.Unknown, true));
+        var k = KnownHosts.Load(p);
+        Assert.Equal(HostKeyVerdict.Trusted, k.Verify("web1", 22, "ssh-ed25519", key));
+        Assert.Equal(HostKeyVerdict.Trusted, k.Verify("web1", 2222, "ssh-ed25519", key));
+        Assert.Equal(HostKeyVerdict.Mismatch, k.Verify("web1", 22, "ssh-ed25519", other));
+        Directory.Delete(dir, true);
+    }
+
+    [Fact]
+    public void 導入の実行()
+    {
+        Assert.True(SetupRunner.IsAdminName("ec2-user"));
+        foreach (var bad in new[] { "", "ec2-user\n", "a b", "-x", "a@b", "$(id)" }) Assert.False(SetupRunner.IsAdminName(bad));
+        // 送る中身は標準入力で渡し、命令の文字列には入れない
+        var c = SetupRunner.Command("echo hello\n");
+        Assert.DoesNotContain("hello", c);
+        Assert.True(c.IndexOf("sha256sum", StringComparison.Ordinal) < c.IndexOf("sudo", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void 導入スクリプト()
     {
         var blob = new byte[4 + 11 + 4 + 32]; blob[3] = 11; Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(blob, 4); blob[18] = 32;

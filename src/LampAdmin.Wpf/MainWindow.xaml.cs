@@ -286,5 +286,5 @@ public partial class MainWindow : Window
     }
 
     private void Help_Click(object s, RoutedEventArgs e) =>
-        new SetupHelpWindow(_registry.EffectiveKeyPath, Row?.Entry) { Owner = this }.Show();
+        new SetupHelpWindow(_registry.EffectiveKeyPath, _registry.EffectiveKnownHostsPath, Row?.Entry) { Owner = this }.Show();
 }

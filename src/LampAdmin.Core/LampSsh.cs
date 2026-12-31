@@ -3,12 +3,6 @@ using Renci.SshNet.Common;
 
 namespace LampAdmin.Core;
 
-/// <summary>ホスト鍵を確かめられなかったので繋がなかった</summary>
-public class HostKeyRejectedException(string host, HostKeyVerdict verdict, string keyType, string fingerprint) : Exception(
-    verdict == HostKeyVerdict.Mismatch
-        ? $"{host} のホスト鍵が known_hosts と違う（{keyType} SHA256:{fingerprint}）。なりすましか、サーバーを作り直したか・IP が別のサーバーに移ったかを確かめるまで繋がない"
-        : $"{host} のホスト鍵が known_hosts に無い（{keyType} SHA256:{fingerprint}）。先に ssh <管理者>@{host} で一度入って確かめてください");
-
 /// <summary>
 /// サーバーの lamp-ctl を SSH で呼ぶ。GethPi の SshNodeControl を元にした。
 /// 接続はサーバーごとに張ったまま使い回し、1 本の接続で同時に走らせる命令は 1 つまで
@@ -116,47 +110,8 @@ public sealed class LampSsh(string keyPath, string knownHostsPath) : IDisposable
         return output;
     }
 
-    private async Task<SshClient> ConnectAsync(ServerEntry s, CancellationToken ct)
-    {
-        // 毎回読み直す。人が ssh で新しいサーバーを確かめたら、すぐ効くように
-        var known = KnownHosts.Load(knownHostsPath);
-        var key = await LoadKeyAsync(ct).ConfigureAwait(false);
-        var info = new ConnectionInfo(s.Host, s.Port, User, new PrivateKeyAuthenticationMethod(User, key)) { Timeout = TimeSpan.FromSeconds(8) };
-
-        // known_hosts にある種類の鍵だけを求める。絞らないと、別の種類の鍵を受け取って正しいサーバーを拒むことがある
-        var types = known.KeyTypesFor(s.Host, s.Port);
-        if (types.Count > 0)
-            foreach (var alg in info.HostKeyAlgorithms.Keys.ToList())
-                if (KeyType(alg) is string t && !types.Contains(t)) info.HostKeyAlgorithms.Remove(alg);
-
-        HostKeyRejectedException? rejected = null;
-        var client = new SshClient(info) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
-        client.HostKeyReceived += (_, e) =>
-        {
-            var v = known.Verify(s.Host, s.Port, e.HostKeyName, e.HostKey);
-            e.CanTrust = v == HostKeyVerdict.Trusted;       // SSH.NET は既定でどの鍵でも受け入れる
-            if (!e.CanTrust) rejected = new(s.Host, v, e.HostKeyName, e.FingerPrintSHA256);
-        };
-        try
-        {
-            await client.ConnectAsync(ct).ConfigureAwait(false);
-            return client;
-        }
-        catch (Exception)
-        {
-            client.Dispose();
-            if (rejected != null) throw rejected;
-            throw;
-        }
-    }
-
-    private static string? KeyType(string alg) => alg switch
-    {
-        "ssh-ed25519" => alg,
-        "ssh-rsa" or "rsa-sha2-256" or "rsa-sha2-512" => "ssh-rsa",
-        "ecdsa-sha2-nistp256" or "ecdsa-sha2-nistp384" or "ecdsa-sha2-nistp521" => alg,
-        _ => null
-    };
+    private async Task<SshClient> ConnectAsync(ServerEntry s, CancellationToken ct) =>
+        await SshConnector.ConnectAsync(s.Host, s.Port, User, await LoadKeyAsync(ct).ConfigureAwait(false), knownHostsPath, ct).ConfigureAwait(false);
 
     private async Task<PrivateKeyFile> LoadKeyAsync(CancellationToken ct)
     {
