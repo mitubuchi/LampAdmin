@@ -162,6 +162,82 @@ public partial class MainWindow : Window
         catch (System.Runtime.InteropServices.ExternalException) { Write("❌ クリップボードをほかのアプリが使っていてコピーできなかった"); }
     }
 
+    // ─── アクセスログ ───
+
+    private void WebPreset_Changed(object s, SelectionChangedEventArgs e)
+    {
+        if (WebRange == null) return;       // 作っている途中に呼ばれる
+        WebRange.IsEnabled = (string)((ComboBoxItem)WebPreset.SelectedItem).Tag == "0";
+        if (!WebRange.IsEnabled || WebFromDate.SelectedDate != null) return;
+        WebFromDate.SelectedDate = DateTime.Today.AddDays(-1);
+        WebToDate.SelectedDate = DateTime.Today;
+    }
+
+    /// <summary>この PC の時刻で読む。直せないときは null</summary>
+    private (DateTimeOffset From, DateTimeOffset To)? WebPeriod()
+    {
+        var days = int.Parse((string)((ComboBoxItem)WebPreset.SelectedItem).Tag);
+        if (days > 0) { var now = DateTimeOffset.Now; return (now.AddDays(-days), now); }
+        static DateTimeOffset? At(DatePicker d, TextBox t) => d.SelectedDate is { } day && TimeOnly.TryParseExact(t.Text.Trim(), ["H:mm", "HH:mm"], out var time) ? new DateTimeOffset(day.Date + time.ToTimeSpan()) : null;
+        if (At(WebFromDate, WebFromTime) is not { } from || At(WebToDate, WebToTime) is not { } to) { Write("期間の日付と時刻（例 09:30）を入れてください"); return null; }
+        if (from >= to) { Write("期間の始まりは、終わりより前にしてください"); return null; }
+        return (from, to);
+    }
+
+    private async void Web_Click(object s, RoutedEventArgs e)
+    {
+        if (Row is not { } r || WebPeriod() is not { } p) return;
+        await WorkAsync(r, "アクセスログを調べている…", async () =>
+        {
+            try { r.Web = await _ssh.WebLogAsync(r.Entry, p.From, p.To, _closing.Token); }
+            catch (CtlDeniedException) { throw new InvalidOperationException("サーバーの道具が古い。「設定ヘルプ」の「サーバーに導入する」で新しくしてください"); }
+            Write($"{r.Name}: アクセスログ — 怪しいもの {r.Web.Hits:N0} 件（要確認 {r.Web.Success:N0} 件）" + (r.Web.Done == "ok" ? "" : "　⚠ 最後まで調べられなかった"));
+            if (r == Row) ShowWeb(true);
+        });
+    }
+
+    private bool _webFilling;
+    private void WebFilter_Changed(object s, RoutedEventArgs e) { if (!_webFilling) ShowWeb(false); }
+
+    private void ShowWeb(bool refill)
+    {
+        var w = Row?.Web;
+        if (refill)
+        {
+            _webFilling = true;
+            WebKind.Items.Clear();
+            WebKind.Items.Add(new ComboBoxItem { Content = "すべての種類", Tag = "" });
+            foreach (var c in w?.Counts ?? []) WebKind.Items.Add(new ComboBoxItem { Content = $"{WebLogReport.KindName(c.Kind)}（{c.Count:N0}）", Tag = c.Kind });
+            WebKind.SelectedIndex = 0;
+            _webFilling = false;
+        }
+        var kind = (WebKind.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        WebGrid.ItemsSource = w?.Events.Where(x => (kind == "" || x.Kind == kind) && (WebSuccess.IsChecked != true || x.Level == Level.Danger)).ToList();
+        WebIps.ItemsSource = w?.Ips;
+        WebSummary.Text = w == null ? "Apache のアクセスログから、怪しいアクセスだけを抜き出します。期間を選んで「調べる」を押してください（ログは読むだけです。量によって数分かかります）"
+            : string.Join("\n", w.Notes.Select(n => "⚠ " + n).Prepend(w.Summary));
+    }
+
+    private void WebSave_Click(object s, RoutedEventArgs e)
+    {
+        if (Row is not { Web: { Done: "ok" } w } r) { Write("先に「調べる」を押してください"); return; }
+        var host = System.Text.RegularExpressions.Regex.Replace(r.Entry.Host, "[^A-Za-z0-9.-]", "-");
+        var d = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = $"weblog-{host}-{w.From:yyyyMMddHHmm}-{w.To:yyyyMMddHHmm}.csv",
+            Filter = "怪しいアクセス（表示中のもの）|*.csv|IP ごとの集計|*.csv"
+        };
+        if (d.ShowDialog(this) != true) return;
+        // 並べ替えたなら、見えている順で保存する
+        var text = d.FilterIndex == 2 ? WebLogReport.IpsCsv(WebIps.Items.OfType<WebIp>()) : WebLogReport.EventsCsv(WebGrid.Items.OfType<WebEvent>());
+        try
+        {
+            System.IO.File.WriteAllText(d.FileName, text, new System.Text.UTF8Encoding(true));     // BOM が無いと Excel で日本語が化ける
+            Write("保存した: " + d.FileName);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Write("❌ 保存できない（ほかのアプリで開いていないか）: " + ex.Message); }
+    }
+
     // ─── 操作 ───
 
     /// <summary>押した瞬間に読み直して判定し、確かめてもらう。typed は名前を打ち込ませる</summary>
@@ -269,6 +345,7 @@ public partial class MainWindow : Window
     {
         Detail.DataContext = Row;
         Detail.IsEnabled = Row != null;
+        ShowWeb(true);
     }
 
     private bool Save()

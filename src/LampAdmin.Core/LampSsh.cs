@@ -37,6 +37,9 @@ public sealed class LampSsh(string keyPath, string knownHostsPath) : IDisposable
     public async Task<AuditReport> AuditAsync(ServerEntry s, CancellationToken ct) =>
         AuditReport.Parse(await RunAsync(s, Ctl.Audit, 180, true, ct).ConfigureAwait(false));
 
+    public async Task<WebLogReport> WebLogAsync(ServerEntry s, DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
+        WebLogReport.Parse(await RunAsync(s, Ctl.WebLog(from, to), 300, true, ct).ConfigureAwait(false));
+
     /// <summary>
     /// 状態を変える命令。してよいかの判定はしない（呼ぶ前に <see cref="ActionGuard"/> を通す）。
     /// <b>送り直さない。</b>切れたのを失敗と取り違えて 2 回実行しないため

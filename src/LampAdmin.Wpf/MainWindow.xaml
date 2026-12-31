@@ -170,6 +170,66 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
+            <TabItem Header="アクセスログ">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="5*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+                    <WrapPanel Grid.ColumnSpan="3">
+                        <TextBlock Text="期間" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <ComboBox x:Name="WebPreset" Width="125" VerticalContentAlignment="Center" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="WebPreset_Changed">
+                            <ComboBoxItem Content="直近 24 時間" Tag="1" /><ComboBoxItem Content="直近 7 日" Tag="7" /><ComboBoxItem Content="直近 30 日" Tag="30" /><ComboBoxItem Content="日時を指定" Tag="0" />
+                        </ComboBox>
+                        <StackPanel x:Name="WebRange" Orientation="Horizontal" IsEnabled="False" Margin="0,0,8,0">
+                            <!-- アプリ全体のボタンの最小幅が、日付欄の中のボタンにも効いて日付が隠れる -->
+                            <StackPanel.Resources><Style TargetType="Button" /></StackPanel.Resources>
+                            <DatePicker x:Name="WebFromDate" Width="130" SelectedDateFormat="Short" Language="ja-JP" VerticalContentAlignment="Center" /><TextBox x:Name="WebFromTime" Text="00:00" Width="50" VerticalContentAlignment="Center" Margin="4,0,0,0" />
+                            <TextBlock Text="〜" VerticalAlignment="Center" Margin="6,0" />
+                            <DatePicker x:Name="WebToDate" Width="130" SelectedDateFormat="Short" Language="ja-JP" VerticalContentAlignment="Center" /><TextBox x:Name="WebToTime" Text="00:00" Width="50" VerticalContentAlignment="Center" Margin="4,0,0,0" />
+                        </StackPanel>
+                        <Button Content="調べる" Click="Web_Click" IsEnabled="{Binding IsIdle}" />
+                        <TextBlock Text="表示" VerticalAlignment="Center" Margin="14,0,6,0" />
+                        <ComboBox x:Name="WebKind" Width="165" VerticalContentAlignment="Center" Margin="0,0,8,0" SelectionChanged="WebFilter_Changed" />
+                        <CheckBox x:Name="WebSuccess" Content="要確認だけ" VerticalAlignment="Center" Margin="0,0,14,0" Click="WebFilter_Changed" />
+                        <Button Content="表示中のものを保存…" Click="WebSave_Click" />
+                    </WrapPanel>
+                    <TextBlock x:Name="WebSummary" Grid.Row="1" Grid.ColumnSpan="3" TextWrapping="Wrap" Margin="0,8" />
+                    <DataGrid x:Name="WebGrid" Grid.Row="2">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="判定" Width="80" SortMemberPath="Level">
+                                <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                    <StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource Dot}" /><TextBlock Text="{Binding Mark}" VerticalAlignment="Center" /></StackPanel>
+                                </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="日時" Binding="{Binding TimeText}" Width="135" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="種類" Binding="{Binding KindText}" Width="135" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="IP" Binding="{Binding Ip}" Width="110" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="応答" Binding="{Binding Status}" Width="45" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="方法" Binding="{Binding Method}" Width="55" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="URL" Binding="{Binding Url}" Width="*" MinWidth="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                        <Setter Property="ToolTip"><Setter.Value>
+                                            <TextBlock MaxWidth="700" TextWrapping="Wrap"><Run Text="{Binding Url, Mode=OneWay}" /><LineBreak /><Run Text="{Binding Agent, Mode=OneWay}" /></TextBlock>
+                                        </Setter.Value></Setter>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <DataGrid x:Name="WebIps" Grid.Row="2" Grid.Column="2" RowHeight="NaN">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="目立つ IP" Binding="{Binding Ip}" Width="110" ElementStyle="{StaticResource Cell}" />
+                            <DataGridTextColumn Header="理由" Binding="{Binding Reason}" Width="*" MinWidth="120">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Wrap}"><Setter Property="ToolTip" Value="{Binding Period}" /></Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="アクセス" Binding="{Binding Total}" Width="60" ElementStyle="{StaticResource Cell}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
         </TabControl>
 
         <TextBlock Grid.Row="4" Text="記録" Foreground="#555" Margin="0,8,0,4" />

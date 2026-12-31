@@ -182,6 +182,39 @@ public class CoreTests
         Assert.Contains(Eval("exposed\t/w/backup.sql\n"), x => x.Level == Level.Danger);
     }
 
+    private const string Web = "format\tlamp-ctl-weblog/1\nweb.from\t1798556400\nweb.to\t1798642800\nweb.older\tyes\nweb.file\t/a\tok\nweb.done\tok\nweb.lines\t100\nweb.unparsed\t0\nweb.oldest\t1798556399\nweb.hits\t3\nweb.success\t1\nkind\tsecret\t2\n" +
+        "ev\t1798599600\t192.0.2.1\tsecret\tGET\t404\t10\t-\t/.git/HEAD\t=cmd|' /C calc'!A0\nev\t1798599601\t192.0.2.1\tsecret\tGET\t200\t10\tshop\t/.env?a=\"x\",1\tMozilla\nev\t1798599602\t192.0.2.2\txss\tGET\t200\t-\t-\t/p\t-\nip\t192.0.2.1\t40\t31\t12\t2\t1798599600\t1798599601\n";
+
+    [Fact]
+    public void アクセスログ()
+    {
+        var w = WebLogReport.Parse(Web);
+        Assert.Equal([Level.Info, Level.Danger, Level.Warn], w.Events.Select(e => e.Level));      // 新しい順
+        Assert.Empty(w.Notes);
+        Assert.Contains("1 件（先に確かめる）", w.Summary);
+        Assert.Equal("怪しい要求 2・ログインの繰り返し 12・404 が 31", w.Ips[0].Reason);
+        var csv = WebLogReport.EventsCsv(w.Events);
+        Assert.Contains("\"'=cmd|' /C calc'!A0\"", csv);       // Excel の式にしない
+        Assert.Contains("\"/.env?a=\"\"x\"\",1\"", csv);
+        Assert.Equal(4, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+
+        Assert.Equal("weblog 1798556400 1798642800", Ctl.WebLog(w.From, w.To));
+        Assert.Throws<ArgumentException>(() => Ctl.WebLog(w.To, w.From));
+        Assert.Throws<CtlDeniedException>(() => WebLogReport.Parse("denied\n"));
+    }
+
+    [Fact]
+    public void ログの不足を黙っていない()
+    {
+        string Note(string a, string b) => string.Join("/", WebLogReport.Parse(Web.Replace(a, b)).Notes);
+        Assert.Contains("見つからない", Note("web.file\t/a\tok\n", ""));
+        Assert.Contains("からしか残っていない", string.Join("/", WebLogReport.Parse(Web.Replace("older\tyes", "older\tno").Replace("oldest\t1798556399", "oldest\t1798599600")).Notes));
+        Assert.Contains("読めなかったログ: /a", Note("/a\tok", "/a\tng"));
+        Assert.Contains("書式が違って", Note("unparsed\t0", "unparsed\t50"));
+        Assert.Contains("3 件まで", Note("hits\t3", "hits\t9000"));
+        Assert.Contains("時間内に終わらなかった", WebLogReport.Parse(Web.Replace("done\tok", "done\ttimeout")).Summary);
+    }
+
     [Fact]
     public void 設定の保存()
     {

@@ -28,6 +28,14 @@ public static partial class Ctl
 
     public static string Upgrade(bool securityOnly) => securityOnly ? "upgrade security" : "upgrade all";
 
+    /// <summary>期間は [from, to)。秒の数字だけを送る</summary>
+    public static string WebLog(DateTimeOffset from, DateTimeOffset to)
+    {
+        long a = from.ToUnixTimeSeconds(), b = to.ToUnixTimeSeconds();
+        if (a < 1_000_000_000 || b > 9_999_999_999 || a >= b) throw new ArgumentException("期間の始まりは、終わりより前にしてください");
+        return FormattableString.Invariant($"weblog {a} {b}");
+    }
+
     public static string Service(ServiceVerb verb, string unit)
     {
         if (!IsUnit(unit)) throw new ArgumentException("操作を許していないサービス: " + unit);

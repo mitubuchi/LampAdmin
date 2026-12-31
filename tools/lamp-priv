@@ -312,6 +312,173 @@ audit() {
   case "$code" in 200) line ec2.imds v1 ;; 401) line ec2.imds v2 ;; *) line ec2.imds none ;; esac
 }
 
+# ── アクセスログ ──
+# 期間の中の怪しいアクセスと、IP ごとの集計だけを返す。ログそのものは返さない。
+# 怪しいかどうかの目印（種類）はここで付ける。全部を送ると重く、無関係な利用者のアクセスまで外に出るため
+weblog_files() {
+  local v d f
+  { for f in /var/log/httpd/*access*log* /var/log/apache2/*access*log*; do echo "$f"; done
+    { conf_values CustomLog; conf_values TransferLog; } | awk '{print $1}' | while read -r v; do
+      v=${v//'${APACHE_LOG_DIR}'//var/log/apache2}
+      case "$v" in "|"*|*'$'*|*'*'*|*'?'*|*'['*|*..*) continue ;; /*) ;; *) v=/etc/httpd/$v ;; esac
+      # ssl_request_log は書式が違い、同じアクセスが ssl_access_log にもある
+      case "$v" in *request_log*) continue ;; esac
+      for f in "$v" "$v".* "$v"-*; do echo "$f"; done
+    done
+  } | while IFS= read -r f; do [ -f "$f" ] && readlink -f "$f"; done | sort -u
+}
+
+weblog_read() {
+  local f
+  while IFS= read -r f; do
+    case "$f" in
+      *.gz)  gzip -dc -- "$f" ;;
+      *.xz)  xz -dc -- "$f" ;;
+      *.bz2) bzip2 -dc -- "$f" ;;
+      *.zst) zstd -dcq -- "$f" ;;
+      *)     cat -- "$f" ;;
+    esac 2>/dev/null || printf '%s\n' "$f" >> "$TMP/bad"
+    echo
+  done < "$TMP/files"
+}
+
+weblog() {
+  local from=$1 to=$2 f m older=no rc
+  line format lamp-ctl-weblog/1
+  line time "$(date +%s)"
+  line web.from "$from"; line web.to "$to"
+  : > "$TMP/files"; : > "$TMP/bad"
+  weblog_files | while IFS= read -r f; do printf '%s %s\n' "$(stat -c %Y "$f")" "$f"; done | sort -n > "$TMP/all"
+  while read -r m f; do
+    # 最後に書かれたのが期間より前なら、中を見るまでもない
+    if [ "$m" -lt "$from" ]; then older=yes; else printf '%s\n' "$f" >> "$TMP/files"; fi
+  done < "$TMP/all"
+  line web.older "$older"
+  cat > "$TMP/weblog.awk" <<'AWK'
+BEGIN {
+  split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", mn, " "); for (i = 1; i <= 12; i++) mon[mn[i]] = i
+  for (i = 0; i < 256; i++) { h = sprintf("%02x", i); hex[h] = (i < 32 ? " " : sprintf("%c", i)) }
+  MAXOK = 2000; MAXNG = 3000; MAXIP = 200000
+}
+function days(y, m, d,   era, yoe, doy) {
+  if (m <= 2) { y--; m += 12 }
+  era = int(y / 400); yoe = y - era * 400; doy = int((153 * (m - 3) + 2) / 5) + d - 1
+  return era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy - 719468
+}
+# 31/Dec/2026:18:00:00 +0900
+function epoch(t,   k, z) {
+  k = substr(t, 1, 11) substr(t, 22, 5)
+  if (!(k in base)) {
+    z = (substr(t, 23, 2) * 60 + substr(t, 25, 2)) * 60; if (substr(t, 22, 1) == "-") z = -z
+    base[k] = days(substr(t, 8, 4) + 0, mon[substr(t, 4, 3)], substr(t, 1, 2) + 0) * 86400 - z
+  }
+  return base[k] + substr(t, 13, 2) * 3600 + substr(t, 16, 2) * 60 + substr(t, 19, 2)
+}
+function decode(s,   o, x) {
+  o = ""
+  while (match(s, /%[0-9A-Fa-f][0-9A-Fa-f]/)) { x = tolower(substr(s, RSTART + 1, 2)); o = o substr(s, 1, RSTART - 1) hex[x]; s = substr(s, RSTART + 3) }
+  return o s
+}
+# 値が秘密らしい引数は伏せる
+function mask(u,   o, p, n, at, len) {
+  o = ""
+  sub(/\/\/[^\/@?]*:[^\/@?]*@/, "//***@", u)
+  while (match(u, /[?&;][^=&;?]*=[^&;]*/)) {
+    at = RSTART; len = RLENGTH      # decode も match を使い、RSTART を書き換える
+    p = substr(u, at, len); n = tolower(decode(substr(p, 2, index(p, "=") - 2)))
+    if (n ~ /pass|pwd|token|secret|sess|auth|api_?key|^key$|signature|^sig$|^code$|otp|credential/) p = substr(p, 1, index(p, "=")) "***"
+    o = o substr(u, 1, at - 1) p; u = substr(u, at + len)
+  }
+  return o u
+}
+function show(s, n) { s = substr(s, 1, n); gsub(/[^ -~]/, "?", s); return s == "" ? "-" : s }
+function quoted(s) { return match(s, /^"([^"\\]|\\.)*"/) ? substr(s, 2, RLENGTH - 2) : "" }
+
+function kind(method, uri, path, st, ua,   d, q) {
+  d = substr(uri, 1, 4000); gsub(/\+/, " ", d); d = decode(d); if (d ~ /%[0-9A-Fa-f][0-9A-Fa-f]/) d = decode(d); d = tolower(d); q = tolower(ua)
+  if (d ~ /\$\{[^}]*(jndi|lower|upper|env|::-)/ || q ~ /\$\{[^}]*(jndi|lower|upper|env|::-)|\(\) *\{ *[:_]/) return "cmd"
+  if (d ~ /(;|\||`|&&) *(cat|id|ls|wget|curl|bash|sh|nc|uname|whoami|chmod|ping|sleep)( |$|;|\||`)|\$\((cat|id|wget|curl|whoami|uname)|\/bin\/(ba)?sh|invokefunction|call_user_func|eval-stdin|(base64_decode|system|passthru|shell_exec|proc_open|popen|eval|assert|phpinfo) *\(|allow_url_include|auto_prepend_file/) return "cmd"
+  if (d ~ /union[ \/*()]+(all[ \/*]+|distinct[ \/*]+)?select|select.+from.+information_schema|(\047|"|\))[ \/*]*(or|and|\|\|)[ \/*(]+[^ ]+ *(=|<|>|like )|[ \/*](or|and)[ \/*]+[0-9]+ *= *[0-9]+|\047 *(--|#|;)|(sleep|benchmark|extractvalue|updatexml|pg_sleep|load_file) *\( *[0-9\047(]|waitfor +delay|; *(drop|insert|update|delete|alter|truncate) +(table|into|from|[a-z_]+ +set)|into +(out|dump)file/) return "sqli"
+  if (d ~ /\.\.[\/\\]|\/etc\/(passwd|shadow|hosts|group|issue)|\/proc\/(self|[0-9]+)\/|(php|file|phar|expect|data|zip):\/\/|win\.ini|boot\.ini|\/windows\/system32/ && path !~ /^\/?(https?):/) return "traversal"
+  if (d ~ /<\/?(script|svg|img|iframe|body|object)|javascript:|on(error|load|mouseover|focus|click) *=/) return "xss"
+  path = tolower(decode(path))
+  if (path ~ /\/(shell|webshell|c99|c100|r57|wso[0-9.]*|alfa[a-z]*|b374k|cmd|cmdshell|mini|marijuana|indoxploit|adminfuns|gelay|xleet[a-z-]*|fox(wso)?|bypass|bkv?[0-9]*|1|x|xx|up|uploader|filemanager|goods|lock360|radio|content|about|0x|wp-(conflg|consar|configs|blog|cron[0-9]|signin|sigunq|plain))\.ph(p[0-9]?|tml)$/ && st == 404) return "shell"
+  if (path ~ /\/(shell|webshell|c99|r57|wso[0-9.]*|alfa|b374k|cmdshell|indoxploit)\.ph(p[0-9]?|tml)$|\/(uploads?|images?|img|media|cache|tmp|files|fonts|css)\/([^?]*\/)?[^\/?]+\.ph(p[0-9]?|tml|ar)$/) return "shell"
+  if (path ~ /\/\.(env|git|svn|hg|bzr|aws|ssh|docker|kube|npmrc|htpasswd|htaccess|ds_store|vscode|idea|bash_history|my\.cnf|config)|\/wp-config[^\/]*\.[^\/]*|\.(sql|bak|old|swp|orig|save|dump)(\.(gz|zip|bz2))?$|\/[^\/]*(backup|dump|database|db|www|site|htdocs|public_html)[^\/]*\.(zip|tar|tgz|gz|rar|7z)$|\/(config|configuration|settings|credentials|secrets?|database|parameters)\.(json|ya?ml|ini|inc|txt|xml)$|\/server-(status|info)|\/(php_?)?info[0-9]*\.php|\/phpversion\.php|\/actuator|\/id_(rsa|ed25519)|\/(composer|package-lock|auth)\.(json|lock)$/) return "secret"
+  if (q ~ /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|wpscan|acunetix|nessus|openvas|hydra|metasploit|jaeles|l9explore|l9tcpid|leakix|censys|expanse|internet-?measurement|xfa1|whatweb|arachni|w3af|havij|burp/) return "scanner"
+  if (st >= 400 && path ~ /phpmyadmin|\/pma|\/adminer|\/wp-(login|admin|includes|content)|\/xmlrpc\.php|\/administrator|\/manager\/html|\/admin(\/|\.php|$)|\/(cgi-bin|boaform|hnap1|solr|jenkins|owa|autodiscover|_ignition|vendor\/phpunit|telescope|geoserver|druid|console|mysql(admin|manager)?|dbadmin|myadmin)(\/|$)/) return "admin"
+  return ""
+}
+
+/^$/ { next }
+{
+  if (!match($0, /\[[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9] [+-][0-9][0-9][0-9][0-9]\] "/) || RSTART < 2) { unparsed++; next }
+  t = epoch(substr($0, RSTART + 1, 26))
+  if (oldest == "" || t < oldest) oldest = t
+  if (t < from || t >= to) next
+  head = substr($0, 1, RSTART - 1); rest = substr($0, RSTART + RLENGTH - 1)
+  n = split(head, a, " "); vh = "-"; ip = a[1]
+  if (n >= 4 && a[1] ~ /^[^:]+:[0-9]+$/) { vh = a[1]; ip = a[2] }      # vhost_combined
+  sub(/,$/, "", ip)
+  if (ip !~ /^[0-9A-Za-z:._-]+$/ || length(ip) > 100) { unparsed++; next }
+  req = quoted(rest)
+  if (req == "" && substr(rest, 1, 2) != "\"\"") { unparsed++; next }
+  rest = substr(rest, length(req) + 3); split(rest, b, " "); st = b[1] + 0; sz = (b[2] ~ /^[0-9]+$/ ? b[2] : "-")
+  if (st < 100) { unparsed++; next }
+  lines++
+  ua = ""
+  if (match(rest, /"/)) { x = substr(rest, RSTART); ref = quoted(x); x = substr(x, length(ref) + 3); sub(/^ +/, "", x); ua = quoted(x) }
+
+  k = ""; login = 0
+  if (req == "-" || req == "") { me = "-"; uri = "-" }        # 何も送らずに切れた接続
+  else if (req ~ /^[A-Z]+ .+ HTTP\/[0-9.]+$/) {
+    me = req; sub(/ .*/, "", me); uri = req; sub(/^[A-Z]+ /, "", uri); sub(/ HTTP\/[0-9.]+$/, "", uri)
+    path = uri; sub(/[?#].*/, "", path)
+    k = kind(me, uri, path, st, ua)
+    if (k == "" && (me == "CONNECT" || uri ~ /^[a-z]+:\/\//)) k = "bad"
+    if (me == "POST" && tolower(path) ~ /wp-login\.php|xmlrpc\.php|\/(log|sign)_?-?in|phpmyadmin.*\/index\.php|\/pma.*\/index\.php|\/administrator\/|\/adminer/) login = 1
+  } else { me = "-"; uri = req; k = "bad" }
+
+  if (!(ip in tot)) { if (nip >= MAXIP) { ipfull = 1; ip = "-" } else { nip++; first[ip] = t; last[ip] = t } }
+  if (ip != "-") {
+    tot[ip]++; if (t < first[ip]) first[ip] = t; if (t > last[ip]) last[ip] = t
+    if (st == 404) nf[ip]++
+    if (login) lg[ip]++
+    if (k != "") sus[ip]++
+  }
+  if (k == "") next
+  hits++; cnt[k]++
+  hit = (st >= 200 && st < 300 && k ~ /^(cmd|sqli|traversal|shell|secret)$/)
+  if (hit) nhit++
+  e = "ev\t" t "\t" ip "\t" k "\t" me "\t" st "\t" sz "\t" show(vh, 100) "\t" show(mask(uri), 300) "\t" show(ua, 150)
+  if (hit) ok[nok++ % MAXOK] = e; else ng[nng++ % MAXNG] = e
+}
+END {
+  printf "web.lines\t%d\nweb.unparsed\t%d\nweb.oldest\t%s\nweb.hits\t%d\nweb.success\t%d\nweb.ips\t%d%s\n", lines, unparsed, (oldest == "" ? "-" : oldest), hits, nhit, nip, (ipfull ? "+" : "")
+  for (k in cnt) printf "kind\t%s\t%d\n", k, cnt[k]
+  # 怪しい・404 が多い・ログインを繰り返す・アクセスが極端に多い IP だけ
+  for (i in tot) if (sus[i] > 0 || nf[i] >= 30 || lg[i] >= 10 || tot[i] >= 2000)
+    printf "ip\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n", i, tot[i], nf[i], lg[i], sus[i], first[i], last[i]
+  for (i in ok) print ok[i]
+  for (i in ng) print ng[i]
+}
+AWK
+  # 本番のサイトの邪魔をしないよう、優先度を下げる
+  weblog_read | nice -n 15 timeout 240 awk -v from="$from" -v to="$to" -f "$TMP/weblog.awk" > "$TMP/weblog.out"
+  rc=${PIPESTATUS[1]}
+  while IFS= read -r f; do
+    if grep -Fxq -- "$f" "$TMP/bad" && [ "$rc" -eq 0 ]; then m=ng; else m=ok; fi
+    printf 'web.file\t%s\t%s\n' "$(printf '%s' "$f" | clean)" "$m"
+  done < "$TMP/files"
+  case "$rc" in 0) line web.done ok ;; 124) line web.done timeout ;; *) line web.done ng ;; esac
+  if [ "$rc" -eq 0 ]; then
+    # IP は怪しいものから 500 まで
+    grep -v "^ip$(printf '\t')" "$TMP/weblog.out"
+    grep "^ip$(printf '\t')" "$TMP/weblog.out" | sort -t "$(printf '\t')" -k6,6nr -k4,4nr -k3,3nr | head -500
+  fi
+  return 0
+}
+
 service() {
   local verb=$1 unit=$2 out st
   [ "$(prop "$unit" LoadState)" = loaded ] || { printf 'result\tmissing\t%s\n' "$unit"; return; }
@@ -343,6 +510,10 @@ case "$#:${1:-}" in
     case "$2" in all|security) ;; *) deny ;; esac
     if upgrade_running; then printf 'result\tbusy\t更新の途中\n'; exit 0; fi
     if systemctl start --no-block "lamp-upgrade@$2.service"; then printf 'result\tok\tstarted\n'; else printf 'result\tfailed\tupgrade\n'; fi ;;
+  3:weblog)
+    [[ "$2" =~ ^[0-9]{10}$ && "$3" =~ ^[0-9]{10}$ ]] || deny
+    [ "$2" -lt "$3" ] || deny
+    weblog "$2" "$3" ;;
   2:start|2:stop|2:restart|2:reload)
     valid_unit "$2" || deny
     service "$1" "$2" ;;

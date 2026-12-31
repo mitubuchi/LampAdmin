@@ -24,6 +24,11 @@ case "${args[0]}" in
     [ "$n" -eq 2 ] || deny
     case "${args[1]}" in all|security) priv upgrade "${args[1]}" ;; esac
     deny ;;
+  weblog)
+    # 期間（1970 年からの秒）だけを受ける。ファイル名や検索の文字は受けない
+    [ "$n" -eq 3 ] || deny
+    [[ "${args[1]}" =~ ^[0-9]{10}$ && "${args[2]}" =~ ^[0-9]{10}$ ]] || deny
+    priv weblog "${args[1]}" "${args[2]}" ;;
   start|stop|restart|reload)
     [ "$n" -eq 2 ] || deny
     [[ "${args[1]}" =~ ^(httpd|apache2|php-fpm|php[5-9]\.[0-9]-fpm|mariadb|mysqld|mysql)$ ]] || deny

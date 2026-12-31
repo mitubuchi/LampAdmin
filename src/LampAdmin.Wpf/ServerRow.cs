@@ -55,6 +55,7 @@ public class ServerRow(ServerEntry entry) : INotifyPropertyChanged
         "ng" => "脆弱性: 一覧を読めなかった",
         _ => u.Manager == "apt" ? "脆弱性: この OS では CVE ごとの一覧を出せない" : "脆弱性: サーバーの道具が古いので読めない"
     };
+    public WebLogReport? Web { get; set; }
     public string Security => Audit == null ? "未確認" : $"危険 {Findings.Count(f => f.Level == Core.Level.Danger)}・注意 {Findings.Count(f => f.Level == Core.Level.Warn)}";
     public string Note => Busy != "" ? Busy : Error;
     public string Fetched => Status?.ReceivedAt.ToString("HH:mm:ss") ?? "";

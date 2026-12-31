@@ -91,10 +91,10 @@ ok "無いサービス" "result${T}missing${T}httpd" "$(ctl 'restart httpd')"
 
 # ── 拒否 ──
 : > "$R/fake/calls"
-for c in '' 'bash' 'status; id' 'status x' 'restart sshd' 'stop ssh' 'restart apache2 x' 'restart ../x' 'restart $(id)' 'reload mariadb' 'upgrade' 'upgrade foo' 'reboot now' 'poweroff' $'status\nid' $'restart apache2\nid' 'restart php8.3-fpm.service' '-h' 'configtest *' 'STATUS'; do
+for c in '' 'bash' 'status; id' 'status x' 'restart sshd' 'stop ssh' 'restart apache2 x' 'restart ../x' 'restart $(id)' 'reload mariadb' 'upgrade' 'upgrade foo' 'reboot now' 'poweroff' $'status\nid' $'restart apache2\nid' 'restart php8.3-fpm.service' '-h' 'configtest *' 'STATUS' 'weblog' 'weblog 1798000000' 'weblog 1798000000 x' 'weblog 1798000000 1798000000' 'weblog 1798000001 1798000000' 'weblog 1798000000 1798000001 1' 'weblog -1 1798000000' 'weblog 1798000000 17980000010' 'weblog /etc/shadow 1798000000'; do
   ok "拒否: $(printf %q "$c")" denied "$(ctl "$c")"
 done
-for a in 'restart sshd' 'upgrade x' 'x' 'status x' 'restart -H'; do
+for a in 'restart sshd' 'upgrade x' 'x' 'status x' 'restart -H' 'weblog a b' 'weblog 1798000000 /etc/shadow'; do
   ok "lamp-priv だけでも拒否: $a" denied "$(chroot "$R" /usr/local/sbin/lamp-priv $a 2>&1)"
 done
 grep -qE 'systemctl (restart|stop|start|reload|reboot)' "$R/fake/calls"; ok "拒否のあいだ何も動かしていない" 1 $?
@@ -164,6 +164,49 @@ fake needs-restarting 'exit 0'
 printf '  Update ID : ALAS-2026-1\n    Release : \n       Type : security\n     Issued : 2026-11-01 00:00\n    Updated : 2026-12-01 00:00       CVEs : CVE-2026-1111\n\t    : CVE-2026-22222\nDescription : Package updates\n            : CVE-2026-9999\n   Severity : important\n' > "$R/fake/info"
 o=$(ctl updates); has al2 "adv${T}ALAS-2026-1${T}important${T}httpd mod_ssl${T}CVE-2026-1111 CVE-2026-22222" "$o"; has al2 "pkg.manager${T}yum" "$o"; has al2 "reboot.required${T}no" "$o"; has al2 "upg${T}httpd${T}1.0-1${T}2.4.63-1.amzn${T}security" "$o"
 : > "$R/fake/calls"; chroot "$R" /usr/local/sbin/lamp-upgrade security; grep -qxF 'yum -y update --security' "$R/fake/calls"; ok "yum の更新" 0 $?
+
+# ── アクセスログ ──
+newlog() { # $1 = 名前、$2 = awk
+  newroot "$1"; rm -f "$R/etc/os-release"; printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$R/etc/os-release"
+  rm -f "$R/usr/bin/awk"; ln -s "$2" "$R/usr/bin/awk"
+  mkdir -p "$R/var/log/apache2" "$R/srv/logs" "$R/etc/apache2/sites-enabled"
+  printf 'CustomLog ${APACHE_LOG_DIR}/access.log combined\nCustomLog "/srv/logs/shop.log" vhost_combined\nCustomLog "|/usr/bin/x" combined\nCustomLog /srv/logs/../../etc/shadow x\n' > "$R/etc/apache2/sites-enabled/a.conf"
+}
+row() { printf '%s - - [%s] "%s" %s 10 "-" "%s"\n' "$1" "$2" "$3" "$4" "${5:-Mozilla/5.0}"; }
+F=$(date -d '2026-12-30 00:00:00 +0900' +%s); G=$(date -d '2026-12-31 00:00:00 +0900' +%s); D='30/Dec/2026:12:00:00 +0900'
+for aw in gawk mawk; do
+  newlog "web$aw" "$aw"
+  { row 192.0.2.1 "$D" 'GET / HTTP/1.1' 200; row 192.0.2.1 "$D" 'GET /search?q=union+station+select+shop HTTP/1.1' 200
+    row 192.0.2.1 "$D" 'GET /item.php?a=1&id=5&order=desc HTTP/1.1' 200; row 192.0.2.1 "$D" "GET /s?q=rock+and+roll+it's HTTP/1.1" 200
+    row 192.0.2.1 "$D" 'GET /.well-known/acme-challenge/x HTTP/1.1' 200; row 192.0.2.1 "$D" 'GET /phpMyAdmin/index.php?route=/table/sql&db=information_schema HTTP/1.1' 200
+    row 192.0.2.1 "$D" 'GET /images/a.png HTTP/1.1' 200; row 192.0.2.1 "$D" '-' 408
+    row 2001:db8::9 "$D" 'GET /p?id=1%27%20OR%201%3D1--&password=hunter2&x=1 HTTP/1.1' 200
+    row 2001:db8::9 "$D" 'GET /p?id=1+UNION+ALL+SELECT+1,2 HTTP/1.1' 404
+    row 2001:db8::9 "$D" 'GET /p?f=%252e%252e%252fetc%252fpasswd HTTP/1.1' 403
+    row 2001:db8::9 "$D" 'GET /p?c=;wget+http://x/a HTTP/1.1' 404; row 2001:db8::9 "$D" 'GET /p?c=<script>alert(1)</script> HTTP/1.1' 404
+    row 2001:db8::9 "$D" 'GET /.env HTTP/1.1' 200; row 2001:db8::9 "$D" 'GET /uploads/2026/z.php HTTP/1.1' 404
+    row 2001:db8::9 "$D" 'GET /a HTTP/1.1' 404 'sqlmap/1.8 \"x\"'; row 2001:db8::9 "$D" 'GET /pma/ HTTP/1.1' 404; row 2001:db8::9 "$D" 'GET / HTTP/1.1' 200 '${jndi:ldap://x/a}'
+    row 2001:db8::9 "$D" '\x16\x03\x01' 400; row 2001:db8::9 "$D" 'CONNECT x:443 HTTP/1.1' 405
+    row 2001:db8::9 '29/Dec/2026:23:59:59 +0900' 'GET /.git/config HTTP/1.1' 200; row 2001:db8::9 '30/Dec/2026:15:00:00 +0000' 'GET /.git/config HTTP/1.1' 200
+    row 192.0.2.7 '29/Dec/2026:15:00:00 +0000' 'GET /.git/HEAD HTTP/1.1' 404
+    for i in $(seq 12); do row 192.0.2.8 "$D" 'POST /wp-login.php HTTP/1.1' 200; done
+    echo 'こわれた行'; printf '{"json":1}'
+  } > "$R/var/log/apache2/access.log"
+  row 192.0.2.5 "$D" 'GET /backup.zip HTTP/1.1' 404 | gzip > "$R/var/log/apache2/access.log.2.gz"
+  row 192.0.2.5 "$D" 'GET /old.sql HTTP/1.1' 404 > "$R/var/log/apache2/access.log.9"; touch -d '2026-12-01' "$R/var/log/apache2/access.log.9"
+  echo broken > "$R/var/log/apache2/access.log.3.gz"
+  echo "shop.example.com:443 $(row 192.0.2.6 "$D" 'GET /wp-config.php.bak HTTP/1.1' 404)" > "$R/srv/logs/shop.log"
+  o=$(ctl "weblog $F $G"); E="ev${T}$((F+43200))${T}2001:db8::9"
+  has "$aw" "web.done${T}ok" "$o"; has "$aw" "web.lines${T}35" "$o"; has "$aw" "web.unparsed${T}2" "$o"; has "$aw" "web.older${T}yes" "$o"; has "$aw" "web.oldest${T}$((F-1))" "$o"
+  has "$aw 秘密の引数は伏せる" "$E${T}sqli${T}GET${T}200${T}10${T}-${T}/p?id=1%27%20OR%201%3D1--&password=***&x=1${T}Mozilla/5.0" "$o"; hasnt "$aw 伏せる" hunter2 "$o"
+  has "$aw" "kind${T}sqli${T}2" "$o"; has "$aw 二重の符号化" "kind${T}traversal${T}1" "$o"; has "$aw" "kind${T}cmd${T}2" "$o"; has "$aw" "kind${T}xss${T}1" "$o"; has "$aw" "kind${T}shell${T}1" "$o"
+  has "$aw" "kind${T}scanner${T}1" "$o"; has "$aw" "kind${T}admin${T}1" "$o"; has "$aw" "kind${T}bad${T}2" "$o"
+  has "$aw 期間の外の .git は数えない" "kind${T}secret${T}4" "$o"; has "$aw 始まりの時刻は入る" "ev${T}$F${T}192.0.2.7${T}secret${T}GET${T}404${T}10${T}-${T}/.git/HEAD${T}Mozilla/5.0" "$o"
+  has "$aw" "web.success${T}3" "$o"; has "$aw" "web.hits${T}15" "$o"; hasnt "$aw 普通のアクセスは出さない" '192\.0\.2\.1	' "$o"
+  has "$aw ログインの繰り返し" "ip${T}192.0.2.8${T}12${T}0${T}12${T}0${T}$((F+43200))${T}$((F+43200))" "$o"; has "$aw" "ev${T}$((F+43200))${T}192.0.2.6${T}secret${T}GET${T}404${T}10${T}shop.example.com:443${T}/wp-config.php.bak${T}Mozilla/5.0" "$o"
+  has "$aw 壊れた gz" "web.file${T}/var/log/apache2/access.log.3.gz${T}ng" "$o"; has "$aw" "web.file${T}/var/log/apache2/access.log.2.gz${T}ok" "$o"; hasnt "$aw 外は読まない" 'shadow|access.log.9' "$o"
+done
+has "ログが無い" "web.lines${T}0" "$(R=$W/deb; ctl "weblog $F $G")"
 
 # ── 導入スクリプト（dotnet test が artifacts/ に書き出したもの）──
 if [ -f "$HERE/artifacts/test-setup.sh" ]; then
