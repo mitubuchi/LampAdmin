@@ -35,7 +35,12 @@ AWS EC2 の Amazon Linux・Ubuntu・Debian を想定している。
 
 ## 始める
 
-要るもの: Windows 10 / 11、[.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)、サーバーに SSH で入れる管理者の鍵（EC2 のキーペアなど。パスワード無しの sudo が使えること）。
+要るもの: Windows 10 / 11（x64）、サーバーに SSH で入れる管理者の鍵（EC2 のキーペアなど。パスワード無しの sudo が使えること）。
+
+[リリース](https://github.com/mitubuchi/LampAdmin/releases)の ZIP を展開して、`LampAdmin.exe` を起動する。.NET は同梱してあるので、入れなくてよい。
+コード署名が無いので、初めて起動するときに SmartScreen が止めることがある（ZIP の中の `README.txt` に手順がある）。
+
+ソースから動かすときは、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) を入れて次のようにする（SDK 9 でも動くが、.NET 9 は 2026-11-10 にサポートが終わっている）。
 
 ```powershell
 git clone https://github.com/mitubuchi/LampAdmin.git
@@ -43,7 +48,7 @@ cd LampAdmin
 dotnet run --project src/LampAdmin.Wpf
 ```
 
-あとは、画面の「設定ヘルプ」に沿って進める。
+起動したら、画面の「設定ヘルプ」に沿って進める。
 
 1. **管理ツール専用の鍵を作る。** 表示される `ssh-keygen` の命令を PowerShell で実行する。パスフレーズを付けること
 2. **サーバーに導入する。** キーペア（.pem）を選んでボタンを押す。初めてのサーバーでは、ホスト鍵の指紋を確かめる
@@ -85,6 +90,9 @@ wsl -d Ubuntu -- bash tests/linux/run.sh
 ```
 
 順番はこのとおり（`dotnet test` が書き出す導入スクリプトを、2 つ目が使う）。2 つ目は、名前空間の中で OS の道具を偽物に替えて動かすので、WSL の環境は変えない。
+
+配布用の ZIP は `pwsh -File tools\publish.ps1` で作る（.NET 10 SDK が要る）。`artifacts\publish\` にできる。
+.NET の最新の修正版を同梱するので、**.NET にセキュリティ修正が出たら作り直す**。
 
 設計の全体と、実機で確かめた結果は [docs/design.md](docs/design.md) にある。
 

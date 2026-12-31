@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- SDK 10 なら .NET 10、SDK 9 なら .NET 9 で作る。.NET 9 は 2026-11-10 にサポートが終わったので、配る ZIP は必ず 10（tools/publish.ps1） -->
+    <LampNet>net9.0</LampNet>
+    <LampNet Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(MSBuildVersion)', '18.0'))">net10.0</LampNet>
+  </PropertyGroup>
+</Project>
