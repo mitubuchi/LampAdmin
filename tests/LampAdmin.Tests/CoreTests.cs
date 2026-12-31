@@ -83,6 +83,57 @@ public class CoreTests
         Assert.False(ActionGuard.Upgrade(Status(), UpdateReport.Parse("format\tlamp-ctl-updates/1\nrefresh\tok\n"), false, Now).Allowed);
     }
 
+    private const string Al = "format\tlamp-ctl-updates/1\nrefresh\tok\npkg.manager\tdnf\nreboot.required\tno\nkernel.running\t6.18.60-1.amzn2023.x86_64\nkernel.pkg\tkernel6.18\t6.18.60-1.amzn2023\nrelease.current\t2023.12.20261127\nadv.list\tok\n";
+    private const string Same = "kernel.newest\t6.18.60-1.amzn2023.x86_64\n";
+    private static readonly List<KernelBranch> Up = KernelReleases.Parse("""
+        {"releases":[{"moniker":"mainline","version":"6.18-rc3","iseol":false,"released":{"timestamp":1798000000}},
+        {"moniker":"longterm","version":"6.18.63","iseol":false,"released":{"timestamp":1798000000}},{"moniker":"stable","version":"6.17.13","iseol":true,"released":{"timestamp":1790000000}}]}
+        """);
+    private static OsAssessment Os(string s, List<KernelBranch>? up = null) => OsAssessment.Evaluate(UpdateReport.Parse(s), up ?? Up, "");
+    private static Level At(OsAssessment a, string topic) => a.Findings.First(f => f.Topic == topic).Level;
+
+    [Fact]
+    public void OSが最新か()
+    {
+        var a = Os(Al + Same);
+        Assert.Equal("最新（上流 +3）", a.KernelText);
+        foreach (var t in new[] { "カーネル", "OS のリリース", "脆弱性", "パッケージ", "再起動" }) Assert.Equal(Level.Ok, At(a, t));
+        Assert.Equal(Level.Info, At(a, "カーネル（上流）"));
+
+        a = Os(Al + "kernel.newest\t6.18.62-9.amzn2023.x86_64\n");
+        Assert.Equal("再起動待ち", a.KernelText); Assert.Equal(Level.Warn, At(a, "カーネル"));
+        a = Os(Al + Same + "upg\tkernel6.18\t6.18.60-1\t6.18.62-9\tsecurity\nupg\tsystem-release\t2023.12.20261127\t2023.12.20261215\t-\n");
+        Assert.Equal("更新あり", a.KernelText); Assert.Equal(Level.Danger, At(a, "カーネル")); Assert.Equal(Level.Warn, At(a, "OS のリリース"));
+
+        Assert.Equal(Level.Warn, At(Os((Al + Same).Replace("6.18.60", "6.17.13")), "カーネル（上流）"));    // 保守の終わった系列
+        Assert.Equal(Level.Warn, At(Os((Al + Same).Replace("6.18.60", "4.14.355")), "カーネル（上流）"));   // 載っていない系列
+        Assert.Null(KernelReleases.Upstream("6.8.0-1021-aws"));
+        Assert.Equal(new Version(6, 12, 48), KernelReleases.Upstream("6.12.48+deb13-cloud-amd64"));
+        Assert.Throws<FormatException>(() => KernelReleases.Parse("{\"releases\":[]}"));
+    }
+
+    [Fact]
+    public void 分からないことを最新と言わない()
+    {
+        var a = Os((Al + Same).Replace("refresh\tok", "refresh\tng").Replace("adv.list\tok", "adv.list\tng").Replace("required\tno", "required\t-"));
+        Assert.Equal("未確認", a.KernelText);
+        Assert.DoesNotContain(a.Findings, f => f.Level == Level.Ok);
+        a = OsAssessment.Evaluate(UpdateReport.Parse("format\tlamp-ctl-updates/1\nrefresh\tok\npkg.manager\tdnf\n"), null, "x");      // 古い道具
+        Assert.Equal("未確認", a.KernelText);
+        Assert.Contains(a.Findings, f => f.Topic == "脆弱性" && f.Level == Level.Info && f.Text.Contains("道具が古い"));
+        Assert.Equal(Level.Info, At(OsAssessment.Evaluate(UpdateReport.Parse(Al + Same), null, "x"), "カーネル（上流）"));
+    }
+
+    [Fact]
+    public void 脆弱性の一覧()
+    {
+        var u = UpdateReport.Parse(Al + Same + "adv\tALAS-2\tlow\tvim\tCVE-2026-1111\nadv\tALAS-1\timportant\thttpd mod_ssl\tCVE-2026-1111 CVE-2026-2222 http://x/\nadv\tALAS-3\tunknown\tfoo\t-\n");
+        Assert.Equal(2, u.CveCount);
+        Assert.Equal(["CVE-2026-1111", "CVE-2026-2222", "CVE-2026-1111", ""], u.CveRows.Select(r => r.Cve));      // 重いものが先
+        Assert.Equal(Level.Danger, u.CveRows[0].Level);
+        Assert.Contains("2 件（勧告 3 件。いちばん重いものは「重要」）", OsAssessment.Evaluate(u, Up, "").Findings.First(f => f.Topic == "脆弱性").Text);
+    }
+
     private static List<Finding> Eval(string facts, string? upd = null) =>
         SecurityAssessment.Evaluate(AuditReport.Parse("format\tlamp-ctl-audit/1\n" + facts), upd == null ? null : UpdateReport.Parse(upd), Now);
 

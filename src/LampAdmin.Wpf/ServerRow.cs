@@ -21,7 +21,14 @@ public class ServerRow(ServerEntry entry) : INotifyPropertyChanged
 
     public void SetStatus(ServerStatus s) { Status = s; Error = ""; Changed(); }
     public void SetError(string e) { Error = e; Changed(); }
-    public void SetUpdates(UpdateReport u) { Updates = u; Judge(); Changed(); }
+    public OsAssessment? OsState { get; private set; }
+    public void SetUpdates(UpdateReport u, IReadOnlyList<KernelBranch>? upstream, string upstreamError)
+    {
+        Updates = u;
+        Cves = u.CveRows;       // 毎回作り直すと、自動更新のたびに画面の選択が外れる
+        OsState = OsAssessment.Evaluate(u, upstream, upstreamError);
+        Judge(); Changed();
+    }
     public void SetAudit(AuditReport a) { Audit = a; Judge(); Changed(); }
     public void SetSites(List<SiteResult> s) { Sites = s; Changed(); }
     public void SetBusy(string b) { Busy = b; Changed(); }
@@ -37,6 +44,17 @@ public class ServerRow(ServerEntry entry) : INotifyPropertyChanged
     public string Disk => Status == null || Status.Disks.Count == 0 ? "" : Status.Disks.Max(d => d.UsedPercent) + "%";
     public string Memory => Status?.MemoryPercent is int m ? m + "%" : "";
     public string Pending => Updates == null ? "未確認" : $"{Updates.Pending.Count}（うちセキュリティ {Updates.SecurityCount}）";
+    public string Kernel => OsState?.KernelText ?? "未確認";
+    public IReadOnlyList<Finding> OsFindings => OsState?.Findings ?? [];
+    public IReadOnlyList<CveRow> Cves { get; private set; } = [];
+    public string OsSummary => Updates is not { } u ? "まだ読んでいません。「更新を確かめる」を押してください（1〜3 分かかることがあります）"
+        : $"{u.ReceivedAt:HH:mm} 時点　{Os}　カーネル {(u.KernelRunning != "" ? u.KernelRunning : Status?.Kernel)}";
+    public string CveSummary => Updates is not { } u ? "脆弱性" : u.AdvisoryState switch
+    {
+        "ok" => $"修正が出ているのに入っていない脆弱性: {u.CveCount} 件",
+        "ng" => "脆弱性: 一覧を読めなかった",
+        _ => u.Manager == "apt" ? "脆弱性: この OS では CVE ごとの一覧を出せない" : "脆弱性: サーバーの道具が古いので読めない"
+    };
     public string Security => Audit == null ? "未確認" : $"危険 {Findings.Count(f => f.Level == Core.Level.Danger)}・注意 {Findings.Count(f => f.Level == Core.Level.Warn)}";
     public string Note => Busy != "" ? Busy : Error;
     public string Fetched => Status?.ReceivedAt.ToString("HH:mm:ss") ?? "";

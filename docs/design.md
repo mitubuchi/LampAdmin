@@ -38,7 +38,7 @@ GethPi は sudoers に命令を 1 つずつ書いているが、ここでは `la
 | 命令 | 内容 |
 |---|---|
 | `status` / `configtest` | 状態と設定の検査 |
-| `updates` | 一覧を取り寄せて、更新を数える（入れない） |
+| `updates` | 一覧を取り寄せて、更新・カーネルの版・セキュリティ勧告を返す（入れない） |
 | `audit` | セキュリティの事実を集める。良し悪しは管理ツール（`SecurityAssessment.cs`）が決める |
 | `start` `stop` `restart` `reload` ＋ サービス | `httpd` `apache2` `php-fpm` `phpX.Y-fpm` `mariadb` `mysqld` `mysql` だけ |
 | `upgrade all` / `upgrade security` | `lamp-upgrade@.service` を起こして、待たずに戻る |
@@ -65,10 +65,23 @@ TLS の版と暗号、パスワードの強さ。
 - 期限の表は `SupportDates.cs` に手で書いてある。**年に 1 度は見直す**
 - DB のパスワードは持たない。root がソケット認証で入れるときだけ、DB のユーザーを調べる
 
+### OS・カーネルと脆弱性（`OsAssessment.cs`）
+
+GethPi の `UpdateAssessment` を元にした。サーバーは入っている版だけを返し、新しい版があるかは更新の一覧と突き合わせて決める。
+
+- **CVE の一覧は、配布元が修正を出したのに入っていないものだけ。** 修正がまだ出ていない脆弱性は載らない。
+  `dnf` / `yum` の `updateinfo` を読む（`list` に対象のパッケージ、`info` に CVE の番号があるので、勧告の番号で合わせる）
+- 重要度は勧告に付くもので、CVE ごとの点数ではない
+- Ubuntu・Debian は apt に勧告の一覧が無いので出さない。セキュリティ更新の件数で判断する
+- 上流（kernel.org）との差は「参考」に留める。配布元が修正を先に取り込んでいることがある。Ubuntu・Debian の `x.y.0-番号-名前` は比べない
+- kernel.org は管理 PC が 6 時間に 1 度読む。サーバーの情報は送らない
+- 道具が古いサーバーは項目を返さない。そのときは「道具が古い」と出し、最新とは言わない
+
 ## 5. OS ごとの違い（踏みやすいところ）
 
 - Amazon Linux 2 は systemd 219・bash 4.2。`systemctl show --value`、`StandardOutput=file:`、空の配列の展開は使えない
 - Amazon Linux 2023 はリポジトリが版に固定される。`--releasever=latest` を付けないと、古いまま「更新なし」と見える
+- Amazon Linux 2 の yum は、`updateinfo info` で `Updated` の行を改行せず、`CVEs` を同じ行に続ける
 - Ubuntu 26.04 の sudo は sudo-rs。`Defaults … requiretty` を知らず、sudoers のファイルごと拒む
 - apt に「セキュリティだけ」は無いので、配布元が `*-security` のものを名前で渡す
 
@@ -87,5 +100,7 @@ TLS の版と暗号、パスワードの強さ。
 
 PEM を選ぶ導入（2026-12-31）は、手元に立てた試験用の SSH サーバーと偽の sudo で確かめた。鍵違い・パスフレーズ違い・途中で欠けたとき・sudo が使えないとき・ホスト鍵が違うときも含む。
 
-**まだ**: 実機での PEM を選ぶ導入、サービスの操作・更新・OS の再起動。ほかの OS（Ubuntu・Debian など）。
+OS・脆弱性（2026-12-31）は、dnf 4 と yum 3 の原典から形を写した偽の出力で確かめた。awk は gawk と mawk の両方。kernel.org は実物を読んだ。
+
+**まだ**: 実機での OS・脆弱性の読み取り、PEM を選ぶ導入、サービスの操作・更新・OS の再起動。ほかの OS（Ubuntu・Debian など）。
 最初は、壊れても困らない EC2 で、導入 → 状態 → チェック → 再起動 → 更新の順に確かめる。

@@ -126,12 +126,58 @@ pkgs() {
   fi | grep -E "$re" | sort -u | sed 's/^/pkg\t/'
 }
 
+# カーネルと OS のリリース。入っているものだけを返し、新しい版が来ているかは更新の一覧（upg）と突き合わせて決める
+# flavor: 6.8.0-1021-aws → aws、6.12.48+deb13-cloud-amd64 → cloud-amd64
+flavor() { sed -E 's/^[^-]*(-[0-9]+)?-//'; }
+kernel_lines() {
+  local kr kpkg fl
+  kr=$(uname -r)
+  line kernel.running "$kr"
+  if have dpkg-query; then
+    fl=$(printf '%s\n' "$kr" | flavor)
+    kpkg=linux-image-$fl
+    line kernel.newest "$(for f in /boot/vmlinuz-*; do [ -e "$f" ] || continue; f=${f#/boot/vmlinuz-}; [ "$(printf '%s\n' "$f" | flavor)" = "$fl" ] && echo "$f"; done | sort -V | tail -1)"
+    printf 'kernel.pkg\t%s\t%s\n' "$kpkg" "$(dpkg-query -W -f='${Version}' "$kpkg" 2>/dev/null | clean)"
+  else
+    # 系列ごとに名前が違う（kernel・kernel6.12 など）ので、動いているカーネルの持ち主を聞く
+    kpkg=$(rpm -q --qf '%{NAME}\n' -f "/lib/modules/$kr" 2>/dev/null | grep -xE 'kernel[0-9.]*' | head -1)
+    [ -n "$kpkg" ] || kpkg=kernel
+    line kernel.newest "$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' "$kpkg" 2>/dev/null | grep '^[0-9]' | sort -V | tail -1)"
+    printf 'kernel.pkg\t%s\t%s\n' "$kpkg" "$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$kpkg" 2>/dev/null | grep '^[0-9]' | sort -V | tail -1)"
+    line release.current "$(rpm -q --qf '%{VERSION}\n' system-release 2>/dev/null | grep '^[0-9]' | tail -1)"
+  fi
+}
+
+# 勧告ごとに 1 行: adv<TAB>番号<TAB>重要度<TAB>パッケージ…<TAB>CVE…
+# $1 = updateinfo list（番号 重要度/Sec. 名前-版.arch）、$2 = updateinfo info（CVE はこちらにしか無い）
+advisories() {
+  awk '
+    function flush() { if (id != "" && (id in pkgs)) { sev[id] = (s != "" ? s : sev[id]); cves[id] = c }; id = ""; s = ""; c = ""; in_cve = 0 }
+    function take(t) { while (match(t, /CVE-[0-9]+-[0-9]+/)) { c = c " " substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH) } }
+    FNR == NR {
+      if (NF < 3 || $1 !~ /^[A-Za-z0-9][A-Za-z0-9:._-]*$/ || $2 !~ /\/Sec\.$/) next
+      n = $3; sub(/\.[^.]*$/, "", n); sub(/-[^-]*-[^-]*$/, "", n)
+      if (n !~ /^[A-Za-z0-9][A-Za-z0-9+._-]*$/) next
+      if (!($1 in pkgs)) { order[++count] = $1; pkgs[$1] = ""; v = tolower($2); sub(/\/sec\.$/, "", v); sev[$1] = v }
+      if (!(($1, n) in seen)) { seen[$1, n] = 1; pkgs[$1] = pkgs[$1] " " n }
+      next }
+    /^[ \t]*Update ID *:/ { flush(); id = $0; sub(/^[^:]*: */, "", id); sub(/[ \t]+$/, "", id); next }
+    /^[ \t]*:/ { if (in_cve) take($0); next }
+    # Amazon Linux 2 の yum は Updated の行を改行せず、CVEs を同じ行に続ける
+    /^ *(Updated *:.*)?CVEs *:/ { in_cve = 1; take($0); next }
+    /^ *Severity *:/ { s = tolower($0); sub(/^[^:]*: */, "", s); gsub(/[^a-z]/, "", s) }
+    { in_cve = 0 }
+    END { flush(); for (i = 1; i <= count; i++) { a = order[i]; p = substr(pkgs[a], 2); v = substr(cves[a], 2)
+          printf "adv\t%s\t%s\t%s\t%s\n", a, (sev[a] == "" ? "-" : sev[a]), p, (v == "" ? "-" : v) } }' "$1" "$2"
+}
+
 updates() {
-  local mgr opt sec
+  local mgr opt sec adv
   line format lamp-ctl-updates/1
   line host "$(hostname)"
   line time "$(date +%s)"
   os_lines
+  kernel_lines
   pkgs
   if have apt-get; then
     line pkg.manager apt
@@ -149,7 +195,13 @@ updates() {
     # check-update は「更新あり」で 100、失敗で 1 を返す
     timeout 100 "$mgr" -q ${opt[@]+"${opt[@]}"} check-update > "$TMP/upd" 2>/dev/null
     case $? in 0|100) line refresh ok ;; *) line refresh ng ;; esac
-    timeout 60 "$mgr" -q ${opt[@]+"${opt[@]}"} updateinfo list security 2>/dev/null | awk 'NF>=3 {print $3}' > "$TMP/sec"
+    adv=ok
+    timeout 60 "$mgr" -q ${opt[@]+"${opt[@]}"} updateinfo list security > "$TMP/list" 2>/dev/null || adv=ng
+    timeout 60 "$mgr" -q ${opt[@]+"${opt[@]}"} updateinfo info security > "$TMP/info" 2>/dev/null || adv=ng
+    awk 'NF>=3 {print $3}' "$TMP/list" > "$TMP/sec"
+    # 失敗を「脆弱性は無い」と取り違えさせない
+    line adv.list "$adv"
+    advisories "$TMP/list" "$TMP/info"
     # 名前が長いと「名前だけの行」と「版 リポジトリ」に折り返される
     awk '/^(Obsoleting|Security:)/ { exit }
          NF==1 { held=$1; next }

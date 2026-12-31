@@ -110,8 +110,30 @@ public partial class MainWindow : Window
 
     private async Task ReadUpdatesAsync(ServerRow r)
     {
-        r.SetUpdates(await _ssh.UpdatesAsync(r.Entry, _closing.Token));
+        var upstream = UpstreamAsync();
+        var report = await _ssh.UpdatesAsync(r.Entry, _closing.Token);
+        await upstream;
+        r.SetUpdates(report, _upstream, _upstreamError);
         Write($"{r.Name}: 更新 {r.Updates!.Pending.Count} 件（うちセキュリティ {r.Updates.SecurityCount} 件）" + (r.Updates.Refreshed ? "" : "　⚠ 一覧を取り寄せられなかった"));
+    }
+
+    private List<KernelBranch>? _upstream;
+    private string _upstreamError = "";
+    private DateTime _upstreamAt;
+
+    /// <summary>kernel.org は 6 時間に 1 度だけ読む。読めなくても、サーバーの結果は出す</summary>
+    private async Task UpstreamAsync()
+    {
+        if (_upstream != null && DateTime.Now - _upstreamAt < TimeSpan.FromHours(6)) return;
+        try { _upstream = await KernelReleases.FetchAsync(_closing.Token); _upstreamAt = DateTime.Now; _upstreamError = ""; }
+        catch (Exception ex) { _upstream = null; _upstreamError = ex.Message; }
+    }
+
+    private void OpenCve_Click(object s, RoutedEventArgs e)
+    {
+        if (CveGrid.SelectedItem is not CveRow { Cve: var id } || !Ctl.IsCve(id)) { Write("先に CVE の行を選んでください"); return; }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://nvd.nist.gov/vuln/detail/" + id) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception ex) { Write("❌ ブラウザーを開けない: " + ex.Message); }
     }
 
     private async void Refresh_Click(object s, RoutedEventArgs e) => await RefreshAllAsync(true);

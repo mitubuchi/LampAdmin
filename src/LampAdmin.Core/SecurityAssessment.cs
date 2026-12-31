@@ -50,7 +50,7 @@ public static class SecurityAssessment
         else
         {
             if (!u.Refreshed) Add(Level.Warn, "更新", "パッケージの一覧を取り寄せられなかった。下の件数は古いことがある", "サーバーから外への通信を確かめる");
-            if (u.SecurityCount > 0) Add(Level.Danger, "更新", $"セキュリティ更新が {u.SecurityCount} 件ある", "「パッケージ」のタブから更新する");
+            if (u.SecurityCount > 0) Add(Level.Danger, "更新", $"セキュリティ更新が {u.SecurityCount} 件ある" + (u.CveCount > 0 ? $"（脆弱性 {u.CveCount} 件。「OS・脆弱性」のタブに一覧）" : ""), "「パッケージ」のタブから更新する");
             else if (u.Refreshed) Add(Level.Ok, "更新", "セキュリティ更新は無い" + (u.Pending.Count > 0 ? $"（ほかの更新は {u.Pending.Count} 件）" : ""));
             if (u.RebootRequired == true) Add(Level.Warn, "更新", "OS の再起動が要る（古いカーネルなどが動いたまま）", "都合のよい時間に OS を再起動する");
         }

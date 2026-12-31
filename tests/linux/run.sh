@@ -58,6 +58,8 @@ fake apache2ctl 'echo "Syntax OK"'; fake apache2 'echo "Server version: Apache/2
 fake php-fpm8.3 'exit 0'; fake php 'case "$*" in *-v*) echo "PHP 8.3.6 (cli)";; *display_errors*) printf 1;; *) printf "";; esac'
 fake mariadbd 'echo "mariadbd  Ver 10.11.8-MariaDB"'
 fake apt 'echo "Listing..."; echo "openssl/noble-updates,noble-security 3.0.13-0ubuntu3.5 amd64 [upgradable from: 3.0.13-0ubuntu3.4]"; echo "vim/noble-updates 2:9.1 amd64 [upgradable from: 2:9.0]"'
+fake uname 'echo 6.8.0-1021-aws'; mkdir -p "$R/boot"; touch "$R"/boot/vmlinuz-6.8.0-{999,1021,1030}-aws "$R/boot/vmlinuz-6.8.0-2000-generic"
+fake dpkg-query 'case "$*" in *linux-image-aws*) printf 6.8.0-1030.32;; *) printf "ii \tapache2\t2.4.58\nii \tbash\t5\n";; esac'
 fake apt-get 'echo "apt-get $*" >> /fake/calls'; fake apt-mark 'echo ""'
 mkdir -p "$R/etc/apache2/sites-enabled" "$R/srv/site/.git" "$R/srv/site/up" "$R/srv/site/phpMyAdmin"; chmod 777 "$R/srv/site/up"; touch "$R/srv/site/.env" "$R/srv/site/dump.sql"
 printf '# DocumentRoot /nope\n  DocumentRoot "/srv/site"\n  Options Indexes FollowSymLinks\n  SSLCertificateFile /srv/c.crt\n' > "$R/etc/apache2/sites-enabled/a.conf"
@@ -69,6 +71,8 @@ has deb "svc${T}mariadb${T}active${T}running${T}disabled" "$o"; hasnt "別名 my
 has deb "svc${T}php8.3-fpm${T}active${T}running${T}enabled" "$o"; has deb "conf${T}apache2${T}ok${T}" "$o"; has deb "db.ping${T}ok" "$o"; has deb "php.version${T}8.3.6" "$o"
 o=$(ctl updates)
 has upd "upg${T}openssl${T}3.0.13-0ubuntu3.4${T}3.0.13-0ubuntu3.5${T}security" "$o"; has upd "upg${T}vim${T}2:9.0${T}2:9.1${T}-" "$o"; has upd "refresh${T}ok" "$o"
+has upd "kernel.running${T}6.8.0-1021-aws" "$o"; has upd "kernel.newest${T}6.8.0-1030-aws" "$o"; has upd "kernel.pkg${T}linux-image-aws${T}6.8.0-1030.32" "$o"; has upd "pkg${T}apache2${T}2.4.58" "$o"
+hasnt "apt には勧告の一覧が無い" '^adv' "$o"
 o=$(ctl audit)
 has audit "ssh.passwordauthentication${T}yes" "$o"; has audit "exposed${T}/srv/site/.git" "$o"; has audit "exposed${T}/srv/site/phpMyAdmin" "$o"; has audit "exposed${T}/srv/site/.env" "$o"; has audit "exposed${T}/srv/site/dump.sql" "$o"
 has audit "writable${T}/srv/site${T}1" "$o"; has audit "apache.indexes${T}on" "$o"; has audit "apache.server${T}Apache/2.4.62 (Linux)" "$o"; has audit "ec2.imds${T}v1" "$o"
@@ -112,23 +116,53 @@ amzn() { # $1 名前 $2 版 $3 dnf|yum
   for x in apt apt-get apt-mark apt-cache dpkg-query dnf yum apache2ctl apache2; do rm -f "$R/usr/bin/$x" "$R/usr/sbin/$x"; done
   unit httpd active enabled; unit php-fpm active enabled; unit mariadb active enabled
   fake apachectl 'echo "Syntax OK"'; fake httpd 'echo "Server version: Apache/2.4.62 (Amazon Linux)"'; fake php-fpm 'exit 0'
-  fake rpm 'case "$1" in -qa) printf "httpd\t2.4.62-1\nphp8.4\t8.4.1-1\nbash\t5\n";; *) echo "1.0-1";; esac'
+  fake uname 'echo 6.18.60-1.amzn.x86_64'
+  fake rpm 'case "$*" in -qa*) printf "httpd\t2.4.62-1\nphp8.4\t8.4.1-1\nbash\t5\n";; *" -f "*) printf "kernel6.18-modules-extra\nkernel6.18\n";; *ARCH*kernel6.18) printf "6.18.60-1.amzn.x86_64\n6.18.62-9.amzn.x86_64\n6.18.62-10.amzn.x86_64\n";; *kernel6.18) printf "6.18.60-1.amzn\n6.18.62-10.amzn\n";; *system-release) echo 2023.12.20261127;; *) echo "1.0-1";; esac'
   fake "$3" 'echo "'"$3"' $*" >> /fake/calls
 case "$*" in
   *check-update*) printf "\nhttpd.x86_64   2.4.63-1.amzn   amazonlinux\na-very-long-package-name-that-folds.noarch\n     1:2.0-1.amzn   amazonlinux\nObsoleting Packages\nfoo.x86_64 1 r\n"; exit 100;;
-  *updateinfo*) echo "ALAS-2026-1 important/Sec. httpd-2.4.63-1.amzn.x86_64"; echo "ALAS-2026-2 low/Sec. a-very-long-package-name-that-folds-2.0-1.amzn.noarch";;
+  *updateinfo*list*) [ -e /fake/noadv ] && exit 1; echo "ALAS-2026-1 important/Sec. httpd-2.4.63-1.amzn.x86_64"; echo "ALAS-2026-1 important/Sec. mod_ssl-1:2.4.63-1.amzn.x86_64"; echo "ALAS-2026-2 Low/Sec. a-very-long-package-name-that-folds-2.0-1.amzn.noarch"; echo "ALAS-2026-3 Unknown/Sec. vim-9.1-1.amzn.x86_64";;
+  *updateinfo*info*) cat /fake/info;;
   *needs-restarting*) exit 1;; esac'
 }
 amzn al2023 2023 dnf
+# dnf 4 の形。説明の中の CVE や Severity を拾わない
+cat > "$R/fake/info" <<'E'
+===============================================================================
+  Amazon Linux 2023 - ALAS-2026-1: Important priority package update for httpd
+===============================================================================
+  Update ID: ALAS-2026-1
+       Type: security
+    Updated: 2026-12-01 00:00:00
+       CVEs: CVE-2026-1111
+           : CVE-2026-22222
+Description: CVE-2026-9999 is mentioned here
+           : CVE-2026-8888 too
+           : Severity: low
+   Severity: Important
+
+===============================================================================
+  Amazon Linux 2023 - ALAS-2026-2
+===============================================================================
+  Update ID: ALAS-2026-2
+       CVEs: CVE-2026-3333
+   Severity: Medium
+E
 o=$(ctl updates)
 has al2023 "upg${T}httpd${T}1.0-1${T}2.4.63-1.amzn${T}security" "$o"; has al2023 "upg${T}a-very-long-package-name-that-folds${T}1.0-1${T}1:2.0-1.amzn${T}security" "$o"
 hasnt al2023 'foo|^pkg.bash' "$o"; has al2023 "reboot.required${T}yes" "$o"; has al2023 "pkg${T}httpd${T}2.4.62-1" "$o"
 grep -q 'releasever=latest.*check-update' "$R/fake/calls"; ok "版の固定を外して読む" 0 $?
+has al2023 "adv.list${T}ok" "$o"; has al2023 "adv${T}ALAS-2026-1${T}important${T}httpd mod_ssl${T}CVE-2026-1111 CVE-2026-22222" "$o"
+has al2023 "adv${T}ALAS-2026-2${T}medium${T}a-very-long-package-name-that-folds${T}CVE-2026-3333" "$o"; has "CVE の無い勧告" "adv${T}ALAS-2026-3${T}unknown${T}vim${T}-" "$o"; hasnt al2023 'CVE-2026-(9999|8888)' "$o"
+has al2023 "kernel.pkg${T}kernel6.18${T}6.18.62-10.amzn" "$o"; has al2023 "kernel.newest${T}6.18.62-10.amzn.x86_64" "$o"; has al2023 "release.current${T}2023.12.20261127" "$o"
+touch "$R/fake/noadv"; has "読めなければ ng" "adv.list${T}ng" "$(ctl updates)"
 o=$(ctl status); has al2023 "svc${T}httpd${T}active${T}running${T}enabled" "$o"; has al2023 "conf${T}php-fpm${T}ok${T}" "$o"
 : > "$R/fake/calls"; chroot "$R" /usr/local/sbin/lamp-upgrade all; grep -qxF 'dnf -y --refresh upgrade --releasever=latest' "$R/fake/calls"; ok "dnf の更新" 0 $?
 amzn al2 2 yum
 fake needs-restarting 'exit 0'
-o=$(ctl updates); has al2 "pkg.manager${T}yum" "$o"; has al2 "reboot.required${T}no" "$o"; has al2 "upg${T}httpd${T}1.0-1${T}2.4.63-1.amzn${T}security" "$o"
+# yum 3 の形。Updated の後ろに改行が無い
+printf '  Update ID : ALAS-2026-1\n    Release : \n       Type : security\n     Issued : 2026-11-01 00:00\n    Updated : 2026-12-01 00:00       CVEs : CVE-2026-1111\n\t    : CVE-2026-22222\nDescription : Package updates\n            : CVE-2026-9999\n   Severity : important\n' > "$R/fake/info"
+o=$(ctl updates); has al2 "adv${T}ALAS-2026-1${T}important${T}httpd mod_ssl${T}CVE-2026-1111 CVE-2026-22222" "$o"; has al2 "pkg.manager${T}yum" "$o"; has al2 "reboot.required${T}no" "$o"; has al2 "upg${T}httpd${T}1.0-1${T}2.4.63-1.amzn${T}security" "$o"
 : > "$R/fake/calls"; chroot "$R" /usr/local/sbin/lamp-upgrade security; grep -qxF 'yum -y update --security' "$R/fake/calls"; ok "yum の更新" 0 $?
 
 # ── 導入スクリプト（dotnet test が artifacts/ に書き出したもの）──

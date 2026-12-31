@@ -1,7 +1,7 @@
 <Window x:Class="LampAdmin.Wpf.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LampAdmin — LAMP サーバーの管理" Width="1240" Height="820" MinWidth="900" MinHeight="600"
+        Title="LampAdmin — LAMP サーバーの管理" Width="1360" Height="840" MinWidth="900" MinHeight="600"
         FontFamily="Yu Gothic UI" FontSize="13" Background="#F6F6F6">
     <Grid Margin="12">
         <Grid.RowDefinitions>
@@ -29,18 +29,19 @@
                         <StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource Dot}" /><TextBlock Text="{Binding LevelText}" VerticalAlignment="Center" /></StackPanel>
                     </DataTemplate></DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="名前" Binding="{Binding Name}" Width="120" ElementStyle="{StaticResource Cell}" />
-                <DataGridTextColumn Header="OS" Binding="{Binding Os}" Width="170" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="名前" Binding="{Binding Name}" Width="110" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="OS" Binding="{Binding Os}" Width="150" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="Apache" Binding="{Binding Apache}" Width="65" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="PHP" Binding="{Binding Php}" Width="65" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="DB" Binding="{Binding Db}" Width="65" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="サイト" Binding="{Binding Site}" Width="50" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="ディスク" Binding="{Binding Disk}" Width="60" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="メモリー" Binding="{Binding Memory}" Width="60" ElementStyle="{StaticResource Cell}" />
-                <DataGridTextColumn Header="更新" Binding="{Binding Pending}" Width="140" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="カーネル" Binding="{Binding Kernel}" Width="115" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="更新" Binding="{Binding Pending}" Width="135" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="セキュリティ" Binding="{Binding Security}" Width="115" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="取得" Binding="{Binding Fetched}" Width="65" ElementStyle="{StaticResource Cell}" />
-                <DataGridTextColumn Header="作業・エラー" Binding="{Binding Note}" Width="*" MinWidth="160">
+                <DataGridTextColumn Header="作業・エラー" Binding="{Binding Note}" Width="*" MinWidth="100">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
                             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
@@ -105,6 +106,47 @@
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                         </TabItem>
                     </TabControl>
+                </Grid>
+            </TabItem>
+            <TabItem Header="OS・脆弱性">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="6*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="5*" /></Grid.ColumnDefinitions>
+                    <WrapPanel Grid.ColumnSpan="3" Margin="0,0,0,8">
+                        <Button Content="更新を確かめる" Click="Updates_Click" IsEnabled="{Binding IsIdle}" />
+                        <TextBlock VerticalAlignment="Center" Foreground="#555" Text="{Binding OsSummary}" />
+                    </WrapPanel>
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding OsFindings}" RowHeight="NaN">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="判定" Width="75">
+                                <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                    <StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource Dot}" /><TextBlock Text="{Binding Mark}" VerticalAlignment="Center" /></StackPanel>
+                                </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="項目" Binding="{Binding Topic}" Width="110" ElementStyle="{StaticResource Wrap}" />
+                            <DataGridTextColumn Header="わかったこと" Binding="{Binding Text}" Width="3*" ElementStyle="{StaticResource Wrap}" />
+                            <DataGridTextColumn Header="直し方" Binding="{Binding Fix}" Width="2*" ElementStyle="{StaticResource Wrap}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <DockPanel Grid.Row="1" Grid.Column="2">
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding CveSummary}" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                            <Button Content="CVE の説明を開く" Click="OpenCve_Click" />
+                            <TextBlock VerticalAlignment="Center" Foreground="#555" Text="重要度は配布元の勧告のもの。修正がまだ出ていない脆弱性は載りません。" TextWrapping="Wrap" />
+                        </WrapPanel>
+                        <DataGrid x:Name="CveGrid" ItemsSource="{Binding Cves}" SelectionMode="Single">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="重要度" Width="70" SortMemberPath="Advisory.Rank">
+                                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                                        <StackPanel Orientation="Horizontal"><Ellipse Style="{StaticResource Dot}" /><TextBlock Text="{Binding Severity}" VerticalAlignment="Center" /></StackPanel>
+                                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="CVE" Binding="{Binding Cve}" Width="125" ElementStyle="{StaticResource Cell}" />
+                                <DataGridTextColumn Header="パッケージ" Binding="{Binding Packages}" Width="*" ElementStyle="{StaticResource Cell}" />
+                                <DataGridTextColumn Header="勧告" Binding="{Binding Id}" Width="140" ElementStyle="{StaticResource Cell}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
                 </Grid>
             </TabItem>
             <TabItem Header="セキュリティ">

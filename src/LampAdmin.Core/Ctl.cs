@@ -17,6 +17,10 @@ public static partial class Ctl
     [GeneratedRegex(@"\A(httpd|apache2|php-fpm|php[5-9]\.[0-9]-fpm|mariadb|mysqld|mysql)\z")]
     private static partial Regex UnitName();
 
+    [GeneratedRegex(@"\ACVE-[0-9]{4}-[0-9]{4,}\z")]
+    private static partial Regex CveId();
+    public static bool IsCve(string s) => CveId().IsMatch(s);
+
     public static bool IsUnit(string s) => UnitName().IsMatch(s);
     public static bool IsApache(string u) => u is "httpd" or "apache2";
     public static bool IsDatabase(string u) => u is "mariadb" or "mysqld" or "mysql";
@@ -130,6 +134,22 @@ public record PendingUpdate(string Name, string From, string To, bool IsSecurity
     public string Kind => IsSecurity ? "セキュリティ" : "";
 }
 
+/// <summary>配布元のセキュリティ勧告 1 件。重要度は勧告に付くもので、CVE ごとではない</summary>
+public record Advisory(string Id, string Severity, string Packages, IReadOnlyList<string> Cves)
+{
+    public int Rank => Severity switch { "critical" => 4, "important" or "high" => 3, "medium" or "moderate" => 2, "low" => 1, _ => 0 };
+    public string SeverityText => Rank switch { 4 => "緊急", 3 => "重要", 2 => "中", 1 => "低", _ => "不明" };
+}
+
+/// <summary>画面の 1 行。CVE の番号が無い勧告は Cve が空</summary>
+public record CveRow(string Cve, Advisory Advisory)
+{
+    public string Severity => Advisory.SeverityText;
+    public Level Level => Advisory.Rank switch { >= 3 => Level.Danger, 2 => Level.Warn, _ => Level.Info };
+    public string Packages => Advisory.Packages;
+    public string Id => Advisory.Id;
+}
+
 public class UpdateReport
 {
     public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.Now;
@@ -145,6 +165,15 @@ public class UpdateReport
     public List<PackageInfo> Packages { get; } = new();
     public List<PendingUpdate> Pending { get; } = new();
     public List<string> Log { get; } = new();
+    public string KernelRunning { get; private set; } = "";
+    public string KernelNewest { get; private set; } = "";
+    public string KernelPackage { get; private set; } = "";
+    public string ReleaseCurrent { get; private set; } = "";
+    /// <summary>ok / ng。空なら、サーバーが答えていない（道具が古いか、apt）</summary>
+    public string AdvisoryState { get; private set; } = "";
+    public List<Advisory> Advisories { get; } = new();
+    public int CveCount => Advisories.SelectMany(a => a.Cves).Distinct().Count();
+    public List<CveRow> CveRows => Advisories.SelectMany(a => a.Cves.Count == 0 ? [new CveRow("", a)] : a.Cves.Select(c => new CveRow(c, a))).ToList();
     public int SecurityCount => Pending.Count(p => p.IsSecurity);
 
     public static UpdateReport Parse(string output)
@@ -159,12 +188,19 @@ public class UpdateReport
                 case "held": r.Held = l[1]; break;
                 case "pkg" when l.Length >= 3: r.Packages.Add(new(l[1], l[2])); break;
                 case "upg" when l.Length >= 5: r.Pending.Add(new(l[1], l[2], l[3], l[4] == "security")); break;
+                case "kernel.running": r.KernelRunning = l[1]; break;
+                case "kernel.newest": r.KernelNewest = l[1]; break;
+                case "kernel.pkg": r.KernelPackage = l[1]; break;
+                case "release.current": r.ReleaseCurrent = l[1]; break;
+                case "adv.list": r.AdvisoryState = l[1]; break;
+                case "adv" when l.Length >= 5: r.Advisories.Add(new(l[1], l[2], l[3], l[4].Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(Ctl.IsCve).ToList())); break;
                 case "upgrade.running": r.UpgradeRunning = l[1] == "yes"; break;
                 case "upgrade.started": r.UpgradeStarted = Ctl.Time(l[1]); break;
                 case "upgrade.finished": r.UpgradeFinished = Ctl.Time(l[1]); break;
                 case "upgrade.exit": r.UpgradeExit = Ctl.Int(l[1]); break;
                 case "upglog": r.Log.Add(string.Join('\t', l.Skip(1))); break;
             }
+        r.Advisories.Sort((a, b) => a.Rank != b.Rank ? b.Rank - a.Rank : string.CompareOrdinal(b.Id, a.Id));
         r.Pending.Sort((a, b) => a.IsSecurity != b.IsSecurity ? (a.IsSecurity ? -1 : 1) : string.CompareOrdinal(a.Name, b.Name));
         return r;
     }
